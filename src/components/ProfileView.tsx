@@ -15,6 +15,7 @@ import {
   MessageSquareText,
   Moon,
   Plus,
+  QrCode,
   Shield,
   Smartphone,
   Sun,
@@ -72,6 +73,7 @@ interface ProfileViewProps {
   onDeletePoll: (postId: string) => void;
   onOpenCreatePoll: () => void;
   onOpenCreator: (creatorId: string) => void;
+  onOpenQR: () => void;
   // Privacy & Safety
   privacySettings: PrivacySettings;
   blockedCreators: Creator[];
@@ -111,6 +113,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onDeletePoll,
   onOpenCreatePoll,
   onOpenCreator,
+  onOpenQR,
   privacySettings,
   blockedCreators,
   onTogglePrivateAccount,
@@ -219,6 +222,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             >
               <Edit3 className="w-3.5 h-3.5" />
               {editing ? 'Cancel' : 'Edit profile'}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenQR}
+              className="px-3.5 h-9 rounded-full bg-[#18181f] hover:bg-[#23232d] border border-white/[0.12] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              aria-label="Open My QR Code and Scanner"
+            >
+              <QrCode className="w-3.5 h-3.5 text-[#ff4d6d]" />
+              QR Code
             </button>
             <button
               onClick={onOpenUpload}

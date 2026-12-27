@@ -533,6 +533,21 @@ html.light ::-webkit-scrollbar-thumb:hover {
   animation: seekRippleBurst 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes qrScanLine {
+  0%, 100% {
+    top: 8%;
+    opacity: 0.7;
+  }
+  50% {
+    top: 88%;
+    opacity: 1;
+  }
+}
+
+.animate-qr-scan {
+  animation: qrScanLine 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-ken-burns,
   .animate-typing-dot,
@@ -542,7 +557,8 @@ html.light ::-webkit-scrollbar-thumb:hover {
   .animate-drawer-right,
   .animate-slide-down,
   .animate-sheet-up,
-  .animate-seek-ripple {
+  .animate-seek-ripple,
+  .animate-qr-scan {
     animation: none !important;
   }
 }

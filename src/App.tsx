@@ -4,6 +4,7 @@ import { ChannelPage } from './components/ChannelPage';
 import { DMDrawer } from './components/DMDrawer';
 import { DownloadModal } from './components/DownloadModal';
 import { ExploreView } from './components/ExploreView';
+import { FriendProfilePopup } from './components/FriendProfilePopup';
 import { Header } from './components/Header';
 import { HomeFeed } from './components/HomeFeed';
 import { InstallAppBanner, InstallGuideModal, OfflineIndicator } from './components/InstallAppUI';
@@ -12,6 +13,7 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { DesktopSidebar, MobileBottomNav } from './components/NavShell';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { ProfileView } from './components/ProfileView';
+import { QRConnectModal, QRModalTab } from './components/QRConnectModal';
 import { ReportModal } from './components/ReportModal';
 import { ShareSheet } from './components/ShareSheet';
 import { ShortsPlayer } from './components/ShortsPlayer';
@@ -76,6 +78,7 @@ const STORAGE_KEYS = {
   blocked: 'vynex_blocked_v1',
   reports: 'vynex_reports_v1',
   watchParties: 'vynex_watch_parties_v1',
+  extraFriends: 'vynex_qr_friends_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -167,6 +170,12 @@ export default function App() {
     readStorage<Record<string, WatchPartyState | null>>(STORAGE_KEYS.watchParties, {})
   );
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [qrFriends, setQrFriends] = useState<Creator[]>(() =>
+    readStorage<Creator[]>(STORAGE_KEYS.extraFriends, [])
+  );
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrInitialTab, setQrInitialTab] = useState<QRModalTab>('my');
+  const [scannedFriend, setScannedFriend] = useState<Creator | null>(null);
 
   // Session-only large media URLs & active live host camera stream
   const nonPersistableIdsRef = useRef<Set<string>>(new Set());
@@ -251,6 +260,10 @@ export default function App() {
   useEffect(() => {
     writeStorage(STORAGE_KEYS.watchParties, watchParties);
   }, [watchParties]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.extraFriends, qrFriends);
+  }, [qrFriends]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -369,20 +382,25 @@ export default function App() {
     [activeProfile]
   );
 
+  const allCreators = useMemo(() => {
+    const existingIds = new Set(SEED_CREATORS.map((c) => c.id));
+    return [...SEED_CREATORS, ...qrFriends.filter((f) => !existingIds.has(f.id))];
+  }, [qrFriends]);
+
   const getCreator = useCallback(
     (id: string): Creator => {
       if (id === 'me') return currentUserAsCreator;
-      return SEED_CREATORS.find((c) => c.id === id) || SEED_CREATORS[0];
+      return allCreators.find((c) => c.id === id) || SEED_CREATORS[0];
     },
-    [currentUserAsCreator]
+    [currentUserAsCreator, allCreators]
   );
 
   const getCreatorOptional = useCallback(
     (id: string): Creator | undefined => {
       if (id === 'me') return currentUserAsCreator;
-      return SEED_CREATORS.find((c) => c.id === id);
+      return allCreators.find((c) => c.id === id);
     },
-    [currentUserAsCreator]
+    [currentUserAsCreator, allCreators]
   );
 
   const getMediaById = useCallback((id: string) => items.find((i) => i.id === id), [items]);
@@ -778,6 +796,64 @@ export default function App() {
     });
     showToast('Watch Party ended');
   };
+
+  // QR Code & Friend Scanner handlers
+  const handleOpenQR = useCallback((mode: QRModalTab) => {
+    setQrInitialTab(mode);
+    setQrModalOpen(true);
+  }, []);
+
+  const handleFriendFound = useCallback((friend: Creator) => {
+    setQrModalOpen(false);
+    if (friend.id.startsWith('qr_')) {
+      setQrFriends((prev) => (prev.some((f) => f.id === friend.id) ? prev : [friend, ...prev]));
+    }
+    setScannedFriend(friend);
+  }, []);
+
+  // Support opening a scanned Vynex QR deep link (/?u=@username)
+  useEffect(() => {
+    if (!sessionUser) return;
+    const params = new URLSearchParams(window.location.search);
+    const targetParam = (params.get('u') || params.get('friend') || '').replace(/^@/, '').trim().toLowerCase();
+    if (!targetParam) return;
+    if (targetParam === activeProfile.handle.replace(/^@/, '').toLowerCase()) return;
+
+    const matched = allCreators.find(
+      (c) => c.handle.replace(/^@/, '').toLowerCase() === targetParam || c.id.toLowerCase() === targetParam
+    );
+    if (matched) {
+      setScannedFriend(matched);
+    } else {
+      const prettyName = targetParam
+        .replace(/[._-]+/g, ' ')
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+      const dynamicFriend: Creator = {
+        id: `qr_${targetParam}`,
+        name: prettyName,
+        handle: `@${targetParam}`,
+        initials: prettyName
+          .split(/\s+/)
+          .map((p) => p[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase() || 'VX',
+        avatarGradient: 'linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #f43f5e 100%)',
+        subscribers: 0,
+        verified: false,
+        bio: 'Connected via Vynex QR Code link.',
+        online: true,
+        replyPool: ['Hey! Thanks for opening my Vynex QR link!'],
+      };
+      setQrFriends((prev) =>
+        prev.some((f) => f.id === dynamicFriend.id) ? prev : [dynamicFriend, ...prev]
+      );
+      setScannedFriend(dynamicFriend);
+    }
+    // Clear query param cleanly so refresh doesn't keep reopening it
+    const nextUrl = window.location.pathname + window.location.hash;
+    window.history.replaceState({}, '', nextUrl);
+  }, [sessionUser?.id]);
 
   // Open Share Bottom Sheet on Videos, Shorts, and Live Streams
   const handleShare = (item: MediaItem) => {
@@ -1231,6 +1307,7 @@ export default function App() {
           setDmOpen(true);
         }}
         unreadDMCount={unreadCreatorIds.length}
+        onOpenQRScan={() => handleOpenQR('scan')}
       />
 
       <div className="flex flex-1 min-w-0">
@@ -1476,6 +1553,7 @@ export default function App() {
                 setUploadOpen(true);
               }}
               onOpenCreator={handleOpenCreator}
+              onOpenQR={() => handleOpenQR('my')}
               privacySettings={privacySettings}
               blockedCreators={blockedCreators}
               onTogglePrivateAccount={handleTogglePrivateAccount}
@@ -1522,7 +1600,7 @@ export default function App() {
           setDmOpen(false);
           setDmInitialCreatorId(null);
         }}
-        creators={SEED_CREATORS}
+        creators={allCreators}
         threads={threads}
         typingCreatorId={typingCreatorId}
         unreadCreatorIds={unreadCreatorIds}
@@ -1543,6 +1621,27 @@ export default function App() {
         onBlockCreator={handleBlockCreator}
         onUnblockCreator={handleUnblockCreator}
         onToggleSubscribe={handleToggleSubscribe}
+      />
+
+      <QRConnectModal
+        open={qrModalOpen}
+        initialTab={qrInitialTab}
+        profile={activeProfile}
+        creators={allCreators}
+        storedAccounts={storedAccounts}
+        savedGoogleAccounts={savedGoogleAccounts}
+        onClose={() => setQrModalOpen(false)}
+        onFriendFound={handleFriendFound}
+        onNotify={showToast}
+      />
+
+      <FriendProfilePopup
+        friend={scannedFriend}
+        isSubscribed={scannedFriend ? subscribedIds.includes(scannedFriend.id) : false}
+        onClose={() => setScannedFriend(null)}
+        onToggleSubscribe={handleToggleSubscribe}
+        onStartChat={handleMessageCreator}
+        onViewChannel={handleOpenCreator}
       />
 
       <ReportModal

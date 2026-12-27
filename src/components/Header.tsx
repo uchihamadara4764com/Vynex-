@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, MessageCircle, Mic, MicOff, Search, X } from 'lucide-react';
+import { Bell, MessageCircle, Mic, MicOff, ScanLine, Search, X } from 'lucide-react';
 import { VynexLogo } from './VynexLogo';
 
 interface SpeechRecognitionInstance {
@@ -22,6 +22,7 @@ interface HeaderProps {
   onOpenNotifications: () => void;
   onOpenDM: () => void;
   unreadDMCount: number;
+  onOpenQRScan: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -33,6 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenNotifications,
   onOpenDM,
   unreadDMCount,
+  onOpenQRScan,
 }) => {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -165,17 +167,26 @@ export const Header: React.FC<HeaderProps> = ({
                   onSearchChange(e.target.value);
                 }}
                 placeholder="Search Vynex"
-                className="w-full h-9 pl-10 pr-9 rounded-full bg-[#121212] border border-white/[0.12] text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/30 focus:bg-[#1a1a1a] transition-colors"
+                className="w-full h-9 pl-10 pr-16 rounded-full bg-[#121212] border border-white/[0.12] text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/30 focus:bg-[#1a1a1a] transition-colors"
               />
               {searchQuery && (
                 <button
                   onClick={() => onSearchChange('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-white transition-colors"
+                  className="absolute right-9 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-white transition-colors"
                   aria-label="Clear search"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={onOpenQRScan}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/[0.1] transition-colors"
+                aria-label="Scan friend QR code"
+                title="Scan QR Code"
+              >
+                <ScanLine className="w-4 h-4 stroke-[1.9]" />
+              </button>
             </div>
             <button
               onClick={startVoiceSearch}
@@ -242,6 +253,14 @@ export const Header: React.FC<HeaderProps> = ({
                   aria-label="Search"
                 >
                   <Search className="w-[21px] h-[21px] stroke-[1.75]" />
+                </button>
+                <button
+                  onClick={onOpenQRScan}
+                  className="md:hidden min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                  aria-label="Scan friend QR code"
+                  title="Scan QR Code"
+                >
+                  <ScanLine className="w-[20px] h-[20px] stroke-[1.75]" />
                 </button>
                 <button
                   onClick={startVoiceSearch}
