@@ -1,0 +1,488 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account settings and PII stored strictly for the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google", "email"]
+        },
+        "privateAccount": {
+          "type": "boolean"
+        },
+        "dmPermission": {
+          "type": "string",
+          "enum": ["everyone", "subscribers"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "authProvider", "privateAccount", "dmPermission", "theme", "createdAt", "updatedAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Public creator channel profile with no private PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "avatarGradient": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "subscribersCount": {
+          "type": "number"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "handle",
+        "initials",
+        "avatarGradient",
+        "avatarUrl",
+        "bio",
+        "location",
+        "subscribersCount",
+        "verified",
+        "online",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Video": {
+      "title": "Video",
+      "description": "Metadata for uploaded Videos, Shorts, and Live Streams pointing to permanent Cloudinary HTTPS media URLs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["video", "short", "live"]
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "creatorHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "creatorInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "creatorGradient": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "creatorAvatarUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mediaUrl": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "mediaKind": {
+          "type": "string",
+          "enum": ["image", "video"]
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "isLive": {
+          "type": "boolean"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "9:16"]
+        },
+        "views": {
+          "type": "number"
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "dislikesCount": {
+          "type": "number"
+        },
+        "sharesCount": {
+          "type": "number"
+        },
+        "commentsCount": {
+          "type": "number"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "creatorId",
+        "creatorName",
+        "creatorHandle",
+        "creatorInitials",
+        "creatorGradient",
+        "creatorAvatarUrl",
+        "title",
+        "caption",
+        "description",
+        "category",
+        "mediaUrl",
+        "mediaKind",
+        "duration",
+        "durationSec",
+        "isLive",
+        "aspectRatio",
+        "views",
+        "likesCount",
+        "dislikesCount",
+        "sharesCount",
+        "commentsCount",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Real-time comment posted under a video or Short.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "authorInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "authorGradient": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "authorAvatarUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "videoId",
+        "authorId",
+        "authorName",
+        "authorHandle",
+        "authorInitials",
+        "authorGradient",
+        "authorAvatarUrl",
+        "text",
+        "likesCount",
+        "createdAt"
+      ]
+    },
+    "VideoReaction": {
+      "title": "VideoReaction",
+      "description": "Per-user like or dislike state on a video.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["like", "dislike"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "videoId", "kind", "createdAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Edge record representing a user subscribing to a creator channel.",
+      "type": "object",
+      "properties": {
+        "subscriberId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["subscriberId", "creatorId", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Two-participant direct message conversation metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "lastMessage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "lastSenderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "participantIds", "lastMessage", "lastSenderId", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a direct message chat.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "liked": {
+          "type": "boolean"
+        },
+        "seen": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "chatId", "senderId", "text", "liked", "seen", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private owner-only user account document containing email and settings."
+    },
+    "/channels/{userId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Public creator channel profile readable across all users."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/Video" },
+      "description": "Global Videos, Shorts, and Live Streams metadata collection."
+    },
+    "/videos/{videoId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Real-time comments attached to a video or Short."
+    },
+    "/videos/{videoId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/VideoReaction" },
+      "description": "Per-user like or dislike records for a video."
+    },
+    "/subscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "User-to-creator subscription edge records."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Direct message thread metadata for exactly two participants."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time direct messages scoped strictly to chat participants."
+    }
+  }
+}

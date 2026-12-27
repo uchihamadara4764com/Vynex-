@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, MessageCircle, Mic, MicOff, ScanLine, Search, X } from 'lucide-react';
+import { Bell, MessageCircle, Mic, MicOff, ScanLine, Search, Settings, X } from 'lucide-react';
 import { VynexLogo } from './VynexLogo';
 
 interface SpeechRecognitionInstance {
@@ -23,6 +23,8 @@ interface HeaderProps {
   onOpenDM: () => void;
   unreadDMCount: number;
   onOpenQRScan: () => void;
+  showSettings?: boolean;
+  onOpenSettings?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -35,6 +37,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDM,
   unreadDMCount,
   onOpenQRScan,
+  showSettings = false,
+  onOpenSettings,
 }) => {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -300,6 +304,19 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
               )}
             </button>
+
+            {/* Settings Gear Icon (shown on the "You" Profile tab) */}
+            {showSettings && onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-zinc-100 hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"
+                aria-label="Settings"
+                title="Settings"
+              >
+                <Settings className="w-[21px] h-[21px] stroke-[1.75]" />
+              </button>
+            )}
           </div>
         </div>
       </header>

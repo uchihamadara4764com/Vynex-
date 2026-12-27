@@ -156,6 +156,15 @@ export interface MediaItem {
   isUserUpload?: boolean;
   visibility?: 'public' | 'private';
   comments: CommentItem[];
+  cloudBacked?: boolean;
+  cloudCreatorSnapshot?: {
+    id: string;
+    name: string;
+    handle: string;
+    initials: string;
+    avatarGradient: string;
+    avatarUrl?: string;
+  };
 }
 
 export interface SavedGoogleAccount {
@@ -220,6 +229,7 @@ export interface NotificationItem {
 
 export interface UserProfile {
   id: 'me';
+  uid?: string;
   name: string;
   handle: string;
   email: string;

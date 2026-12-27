@@ -5,12 +5,14 @@ import {
   Clapperboard,
   Film,
   ListChecks,
+  Loader2,
   Plus,
   Radio,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { isCloudinaryConfigured, uploadToCloudinary } from '../lib/cloudinary';
 import { CommunityPost, MediaCategory, MediaItem, MediaType } from '../types';
 import { formatDuration, makeId } from '../utils/format';
 
@@ -55,8 +57,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [mediaKind, setMediaKind] = useState<'image' | 'video'>('image');
   const [fileDurationSec, setFileDurationSec] = useState<number>(35);
   const [fileName, setFileName] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sizeNotice, setSizeNotice] = useState('');
   const [isLargeFile, setIsLargeFile] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState('');
+  const cloudinaryReady = isCloudinaryConfigured();
 
   // Community Poll state (2 to 4 options)
   const [pollQuestion, setPollQuestion] = useState('');
@@ -129,13 +136,17 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   };
 
   const resetAndClose = () => {
+    if (uploading) return;
     stopUnusedCamera();
     handedOffStreamRef.current = false;
     setTitle('');
     setCaption('');
     setPreviewUrl('');
     setFileName('');
+    setSelectedFile(null);
     setSizeNotice('');
+    setUploadError('');
+    setUploadProgress(0);
     setIsLargeFile(false);
     setPollQuestion('');
     setPollOptions(['', '']);
@@ -157,11 +168,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const handleFile = (file: File | undefined) => {
     if (!file) return;
     setFileName(file.name);
+    setSelectedFile(file);
+    setUploadError('');
     const isVid = file.type.startsWith('video/');
     setMediaKind(isVid ? 'video' : 'image');
 
-    if (isVid && postType === 'video') {
-      // keep video mode
+    if (cloudinaryReady) {
+      const objUrl = URL.createObjectURL(file);
+      setPreviewUrl(objUrl);
+      setIsLargeFile(false);
+      setSizeNotice('');
+      if (isVid) probeDuration(objUrl);
+      return;
     }
 
     const maxPersistBytes = 2.8 * 1024 * 1024;
@@ -170,7 +188,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       setPreviewUrl(objUrl);
       setIsLargeFile(true);
       setSizeNotice(
-        'Large file previewed for this session. Files under 2.8 MB persist across reloads.'
+        'Configure VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET to upload large files permanently to the cloud.'
       );
       if (isVid) probeDuration(objUrl);
     } else {
@@ -197,8 +215,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const validPollOptions = pollOptions.map((o) => o.trim()).filter(Boolean);
   const canSubmitPoll = pollQuestion.trim().length > 0 && validPollOptions.length >= 2;
 
-  const handlePublish = (e: React.FormEvent) => {
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploading) return;
+    setUploadError('');
 
     if (postType === 'poll') {
       if (!canSubmitPoll) return;
@@ -262,6 +282,32 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       return;
     }
 
+    let finalMediaUrl = previewUrl;
+    let finalMediaKind = mediaKind;
+    let finalDurationSec = fileDurationSec;
+    let finalPersistable = !isLargeFile;
+
+    if (selectedFile && cloudinaryReady) {
+      setUploading(true);
+      setUploadProgress(2);
+      try {
+        const res = await uploadToCloudinary(selectedFile, (pct) => {
+          setUploadProgress(pct);
+        });
+        finalMediaUrl = res.secureUrl;
+        finalMediaKind = res.resourceType === 'video' ? 'video' : 'image';
+        if (res.durationSec) finalDurationSec = res.durationSec;
+        finalPersistable = true;
+      } catch (err) {
+        setUploadError(
+          err instanceof Error ? err.message : 'Upload to Cloudinary failed. Please try again.'
+        );
+        setUploading(false);
+        return;
+      }
+      setUploading(false);
+    }
+
     const newItem: MediaItem = {
       id: makeId(postType),
       type: postType,
@@ -270,9 +316,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       caption: caption.trim() || cleanTitle,
       description: caption.trim() || cleanTitle,
       category,
-      mediaUrl: previewUrl,
-      mediaKind,
-      posterTheme: !previewUrl
+      mediaUrl: finalMediaUrl,
+      mediaKind: finalMediaKind,
+      posterTheme: !finalMediaUrl
         ? {
             bg: 'linear-gradient(135deg, #231618 0%, #111115 60%, #191d28 100%)',
             accent: '#ff4747',
@@ -287,17 +333,17 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         : undefined,
       duration:
         postType === 'video'
-          ? formatDuration(mediaKind === 'video' ? fileDurationSec : 240)
+          ? formatDuration(finalMediaKind === 'video' ? finalDurationSec : 240)
           : postType === 'short'
-            ? formatDuration(mediaKind === 'video' ? fileDurationSec : 22)
+            ? formatDuration(finalMediaKind === 'video' ? finalDurationSec : 22)
             : undefined,
       durationSec:
         postType === 'video'
-          ? mediaKind === 'video'
-            ? fileDurationSec
+          ? finalMediaKind === 'video'
+            ? finalDurationSec
             : 240
-          : mediaKind === 'video'
-            ? fileDurationSec
+          : finalMediaKind === 'video'
+            ? finalDurationSec
             : 22,
       audioLabel: postType === 'short' ? 'Original audio' : undefined,
       views: 1,
@@ -310,7 +356,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       comments: [],
     };
 
-    onPublish(newItem, !isLargeFile);
+    onPublish(newItem, finalPersistable);
     resetAndClose();
   };
 
@@ -542,13 +588,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   </div>
                   <button
                     type="button"
+                    disabled={uploading}
                     onClick={() => {
                       setPreviewUrl('');
                       setFileName('');
+                      setSelectedFile(null);
                       setSizeNotice('');
+                      setUploadError('');
                       setIsLargeFile(false);
                     }}
-                    className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-black"
+                    className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-black disabled:opacity-50"
                     aria-label="Remove file"
                   >
                     <X className="w-4 h-4" />
@@ -578,6 +627,24 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 </button>
               )}
               {sizeNotice && <p className="mt-2 text-xs text-amber-400">{sizeNotice}</p>}
+              {uploadError && <p className="mt-2 text-xs text-[#ff6b6b] font-medium">{uploadError}</p>}
+              {uploading && (
+                <div className="mt-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-zinc-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff4747]" />
+                      Uploading to cloud storage...
+                    </span>
+                    <span className="font-mono tabular-nums">{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-white/[0.1] overflow-hidden">
+                    <div
+                      className="h-full bg-[#ff4747] rounded-full transition-all duration-150"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -651,22 +718,32 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-white/[0.06]">
             <button
               type="button"
+              disabled={uploading}
               onClick={resetAndClose}
-              className="px-4 py-2 rounded-xl text-sm font-medium text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
+              className="px-4 py-2 rounded-xl text-sm font-medium text-zinc-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-50 transition-colors"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={postType === 'poll' ? !canSubmitPoll : !title.trim()}
+              disabled={uploading || (postType === 'poll' ? !canSubmitPoll : !title.trim())}
               className="px-5 py-2 rounded-xl bg-[#ff4747] hover:bg-[#e63b3b] disabled:bg-zinc-800 disabled:text-zinc-500 text-sm font-semibold text-white inline-flex items-center gap-2 transition-colors"
             >
-              {postType === 'live' && <Radio className="w-4 h-4" />}
-              {postType === 'live'
-                ? 'Start Live Stream'
-                : postType === 'poll'
-                  ? 'Post Poll'
-                  : 'Publish now'}
+              {uploading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Uploading {uploadProgress}%</span>
+                </>
+              ) : (
+                <>
+                  {postType === 'live' && <Radio className="w-4 h-4" />}
+                  {postType === 'live'
+                    ? 'Start Live Stream'
+                    : postType === 'poll'
+                      ? 'Post Poll'
+                      : 'Publish now'}
+                </>
+              )}
             </button>
           </div>
         </form>

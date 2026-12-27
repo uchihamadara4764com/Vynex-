@@ -15,6 +15,7 @@ import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { ProfileView } from './components/ProfileView';
 import { QRConnectModal, QRModalTab } from './components/QRConnectModal';
 import { ReportModal } from './components/ReportModal';
+import { SettingsDrawer } from './components/SettingsDrawer';
 import { ShareSheet } from './components/ShareSheet';
 import { ShortsPlayer } from './components/ShortsPlayer';
 import { SplashScreen } from './components/SplashScreen';
@@ -54,6 +55,32 @@ import {
   WatchHistoryEntry,
   WatchPartyState,
 } from './types';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import {
+  addCloudComment,
+  createCloudVideo,
+  deleteCloudVideo,
+  incrementCloudVideoShare,
+  incrementCloudVideoView,
+  loadPrivateUserAndChannel,
+  makeChatId,
+  sendCloudChatMessage,
+  subscribeChatMessages,
+  subscribeOwnPrivateVideos,
+  subscribePublicChannels,
+  subscribePublicVideos,
+  subscribeSubscriptions,
+  subscribeUserChats,
+  subscribeVideoComments,
+  toggleCloudMessageLike,
+  toggleCloudSubscription,
+  toggleCloudVideoReaction,
+  updateChannelProfile,
+  updateCloudVideo,
+  updateUserPrivacySettings,
+  upsertUserAndChannel,
+} from './lib/cloudStore';
+import { auth } from './lib/firebase';
 import { formatClockNow, getInitials, makeId } from './utils/format';
 import { bootstrapVynexPWA, useOnlineStatus, usePWAInstall } from './utils/pwa';
 import {
@@ -188,6 +215,17 @@ export default function App() {
   const [qrInitialTab, setQrInitialTab] = useState<QRModalTab>('my');
   const [scannedFriend, setScannedFriend] = useState<Creator | null>(null);
 
+  // Cloud (Firebase Auth + Firestore) real-time state
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
+  const [cloudChannels, setCloudChannels] = useState<Creator[]>([]);
+  const [cloudPublicVideos, setCloudPublicVideos] = useState<MediaItem[]>([]);
+  const [cloudPrivateVideos, setCloudPrivateVideos] = useState<MediaItem[]>([]);
+  const [cloudComments, setCloudComments] = useState<Record<string, MediaItem['comments']>>({});
+  const [cloudSubscribedIds, setCloudSubscribedIds] = useState<string[]>([]);
+  const [activeDmPeerId, setActiveDmPeerId] = useState<string | null>(null);
+  const [cloudDmThreads, setCloudDmThreads] = useState<Record<string, ChatMessage[]>>({});
+
   // Session-only large media URLs & active live host camera stream
   const nonPersistableIdsRef = useRef<Set<string>>(new Set());
   const [hostMediaStream, setHostMediaStream] = useState<MediaStream | null>(null);
@@ -208,6 +246,7 @@ export default function App() {
   const [dmInitialCreatorId, setDmInitialCreatorId] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<MediaItem | null>(null);
   const [notificationsDrawerOpen, setNotificationsDrawerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [exploreOpen, setExploreOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() =>
@@ -247,6 +286,94 @@ export default function App() {
     }
     writeStorage(STORAGE_KEYS.theme, theme);
   }, [theme]);
+
+  // Listen to real Firebase Auth state and hydrate cloud profile + private settings
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (fbUser) {
+        setFirebaseUid(fbUser.uid);
+        try {
+          const { user: cloudUser, channel } = await loadPrivateUserAndChannel(fbUser.uid);
+          if (cloudUser) {
+            setTheme(cloudUser.theme);
+            setPrivacySettings({
+              privateAccount: cloudUser.privateAccount,
+              dmPermission: cloudUser.dmPermission,
+            });
+          }
+          if (channel) {
+            setSessionUser((prev) => ({
+              id: 'me',
+              uid: fbUser.uid,
+              name: channel.name,
+              handle: channel.handle,
+              email: fbUser.email || prev?.email || '',
+              initials: channel.initials,
+              avatarGradient: channel.avatarGradient,
+              avatarUrl: channel.avatarUrl || fbUser.photoURL || prev?.avatarUrl,
+              bio: channel.bio,
+              location: channel.location,
+              website: prev?.website || '',
+              baseFollowers: channel.subscribersCount,
+              baseFollowing: prev?.baseFollowing || 0,
+              authProvider:
+                cloudUser?.authProvider ||
+                (fbUser.providerData.some((p) => p.providerId === 'google.com')
+                  ? 'google'
+                  : 'email'),
+            }));
+          }
+        } catch {
+          // Non-fatal: keep existing local session while network recovers
+        }
+      } else {
+        setFirebaseUid(null);
+        setCloudPrivateVideos([]);
+        setCloudSubscribedIds([]);
+        setCloudDmThreads({});
+      }
+      setFirebaseAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  // Real-time global public Videos, Shorts & Live Streams from Firestore
+  useEffect(() => {
+    if (!firebaseAuthReady) return;
+    const unsubVideos = subscribePublicVideos(firebaseUid || undefined, setCloudPublicVideos);
+    const unsubChannels = subscribePublicChannels(setCloudChannels);
+    return () => {
+      unsubVideos();
+      unsubChannels();
+    };
+  }, [firebaseAuthReady, firebaseUid]);
+
+  // Real-time private videos, subscriptions & chat summaries for the signed-in Firebase user
+  useEffect(() => {
+    if (!firebaseAuthReady || !firebaseUid) return;
+    const unsubPriv = subscribeOwnPrivateVideos(firebaseUid, setCloudPrivateVideos);
+    const unsubSubs = subscribeSubscriptions(firebaseUid, setCloudSubscribedIds);
+    const unsubChats = subscribeUserChats(firebaseUid, (summaries) => {
+      const otherIds = summaries
+        .flatMap((s) => s.participantIds)
+        .filter((id) => id !== firebaseUid);
+      setUnreadCreatorIds((prev) => {
+        const next = new Set(prev);
+        for (const s of summaries) {
+          if (s.lastSenderId && s.lastSenderId !== firebaseUid && !dmOpen) {
+            const other = s.participantIds.find((p) => p !== firebaseUid);
+            if (other) next.add(other);
+          }
+        }
+        return Array.from(next).filter((id) => !otherIds.includes(id) || next.has(id));
+      });
+    });
+    return () => {
+      unsubPriv();
+      unsubSubs();
+      unsubChats();
+    };
+  }, [firebaseAuthReady, firebaseUid, dmOpen]);
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.community, communityPosts);
@@ -392,39 +519,123 @@ export default function App() {
     [activeProfile]
   );
 
+  // Combine local seed items with live Firestore global videos (cloud videos first, deduplicated)
+  const mergedItems = useMemo(() => {
+    const byId = new Map<string, MediaItem>();
+    for (const v of cloudPrivateVideos) {
+      byId.set(v.id, {
+        ...v,
+        comments: cloudComments[v.id] || v.comments,
+      });
+    }
+    for (const v of cloudPublicVideos) {
+      if (!byId.has(v.id)) {
+        byId.set(v.id, {
+          ...v,
+          comments: cloudComments[v.id] || v.comments,
+        });
+      }
+    }
+    for (const local of items) {
+      if (!byId.has(local.id)) byId.set(local.id, local);
+    }
+    return Array.from(byId.values());
+  }, [cloudPublicVideos, cloudPrivateVideos, cloudComments, items]);
+
+  const effectiveSubscribedIds = useMemo(() => {
+    const set = new Set([...subscribedIds, ...cloudSubscribedIds]);
+    return Array.from(set);
+  }, [subscribedIds, cloudSubscribedIds]);
+
+  const cloudChannelIdSet = useMemo(
+    () => new Set(cloudChannels.map((c) => c.id)),
+    [cloudChannels]
+  );
+
+  // Subscribe to real-time comments whenever watching a cloud-backed video
+  useEffect(() => {
+    if (!watchingVideoId) return;
+    const target = mergedItems.find((i) => i.id === watchingVideoId);
+    if (!target?.cloudBacked) return;
+    const unsub = subscribeVideoComments(watchingVideoId, (comments) => {
+      setCloudComments((prev) => ({ ...prev, [watchingVideoId]: comments }));
+    });
+    return unsub;
+  }, [watchingVideoId, mergedItems]);
+
+  // Subscribe to real-time DM messages for the currently selected cloud peer
+  useEffect(() => {
+    if (!dmOpen || !firebaseUid || !activeDmPeerId) return;
+    if (!cloudChannelIdSet.has(activeDmPeerId) || activeDmPeerId === firebaseUid) return;
+    const chatId = makeChatId(firebaseUid, activeDmPeerId);
+    const unsub = subscribeChatMessages(chatId, firebaseUid, (msgs) => {
+      setCloudDmThreads((prev) => ({ ...prev, [activeDmPeerId]: msgs }));
+    });
+    return unsub;
+  }, [dmOpen, firebaseUid, activeDmPeerId, cloudChannelIdSet]);
+
+  const mergedThreads = useMemo(
+    () => ({ ...threads, ...cloudDmThreads }),
+    [threads, cloudDmThreads]
+  );
+
   const allCreators = useMemo(() => {
-    const existingIds = new Set(SEED_CREATORS.map((c) => c.id));
-    return [...SEED_CREATORS, ...qrFriends.filter((f) => !existingIds.has(f.id))];
-  }, [qrFriends]);
+    const map = new Map<string, Creator>();
+    for (const c of cloudChannels) {
+      if (c.id !== firebaseUid) map.set(c.id, c);
+    }
+    for (const c of SEED_CREATORS) {
+      if (!map.has(c.id)) map.set(c.id, c);
+    }
+    for (const f of qrFriends) {
+      if (!map.has(f.id)) map.set(f.id, f);
+    }
+    return Array.from(map.values());
+  }, [cloudChannels, qrFriends, firebaseUid]);
 
   const getCreator = useCallback(
     (id: string): Creator => {
-      if (id === 'me') return currentUserAsCreator;
-      return allCreators.find((c) => c.id === id) || SEED_CREATORS[0];
+      if (id === 'me' || (firebaseUid && id === firebaseUid)) return currentUserAsCreator;
+      const found = allCreators.find((c) => c.id === id);
+      if (found) return found;
+      const vidWithSnap = mergedItems.find((i) => i.creatorId === id && i.cloudCreatorSnapshot);
+      if (vidWithSnap?.cloudCreatorSnapshot) {
+        return {
+          ...vidWithSnap.cloudCreatorSnapshot,
+          subscribers: 0,
+          bio: 'Vynex creator',
+          online: false,
+          replyPool: [],
+        };
+      }
+      return SEED_CREATORS[0];
     },
-    [currentUserAsCreator, allCreators]
+    [currentUserAsCreator, allCreators, firebaseUid, mergedItems]
   );
 
   const getCreatorOptional = useCallback(
     (id: string): Creator | undefined => {
-      if (id === 'me') return currentUserAsCreator;
+      if (id === 'me' || (firebaseUid && id === firebaseUid)) return currentUserAsCreator;
       return allCreators.find((c) => c.id === id);
     },
-    [currentUserAsCreator, allCreators]
+    [currentUserAsCreator, allCreators, firebaseUid]
   );
 
-  const getMediaById = useCallback((id: string) => items.find((i) => i.id === id), [items]);
+  const getMediaById = useCallback(
+    (id: string) => mergedItems.find((i) => i.id === id),
+    [mergedItems]
+  );
 
   // Public feed excludes user-marked private items, hidden ("Not interested") items, and blocked creators
   const publicItems = useMemo(
     () =>
-      items.filter(
+      mergedItems.filter(
         (i) =>
           i.visibility !== 'private' &&
           !hiddenIds.includes(i.id) &&
           !blockedIds.includes(i.creatorId)
       ),
-    [items, hiddenIds, blockedIds]
+    [mergedItems, hiddenIds, blockedIds]
   );
 
   const visibleCommunityPosts = useMemo(
@@ -433,8 +644,8 @@ export default function App() {
   );
 
   const blockedCreators = useMemo(
-    () => SEED_CREATORS.filter((c) => blockedIds.includes(c.id)),
-    [blockedIds]
+    () => allCreators.filter((c) => blockedIds.includes(c.id)),
+    [allCreators, blockedIds]
   );
   const allShorts = useMemo(() => publicItems.filter((i) => i.type === 'short'), [publicItems]);
   const liveStreams = useMemo(
@@ -475,18 +686,18 @@ export default function App() {
   }, [publicItems, activeCategory, searchQuery, getCreator]);
 
   const watchingVideo = useMemo(
-    () => items.find((i) => i.id === watchingVideoId) || null,
-    [items, watchingVideoId]
+    () => mergedItems.find((i) => i.id === watchingVideoId) || null,
+    [mergedItems, watchingVideoId]
   );
 
   const watchingLive = useMemo(
-    () => items.find((i) => i.id === watchingLiveId) || null,
-    [items, watchingLiveId]
+    () => mergedItems.find((i) => i.id === watchingLiveId) || null,
+    [mergedItems, watchingLiveId]
   );
 
   const miniPlayerVideo = useMemo(
-    () => (miniPlayer ? items.find((i) => i.id === miniPlayer.videoId) || null : null),
-    [items, miniPlayer]
+    () => (miniPlayer ? mergedItems.find((i) => i.id === miniPlayer.videoId) || null : null),
+    [mergedItems, miniPlayer]
   );
 
   const recommendedVideos = useMemo(
@@ -495,13 +706,18 @@ export default function App() {
   );
 
   const userItems = useMemo(
-    () => items.filter((i) => i.creatorId === activeProfile.id),
-    [items, activeProfile.id]
+    () =>
+      mergedItems.filter(
+        (i) =>
+          i.creatorId === activeProfile.id ||
+          (firebaseUid !== null && i.creatorId === firebaseUid)
+      ),
+    [mergedItems, activeProfile.id, firebaseUid]
   );
 
   const savedItems = useMemo(
-    () => items.filter((i) => savedIds.includes(i.id)),
-    [items, savedIds]
+    () => mergedItems.filter((i) => savedIds.includes(i.id)),
+    [mergedItems, savedIds]
   );
 
   // Watch History helper
@@ -536,6 +752,14 @@ export default function App() {
     const saved = savePersistentSession(profile);
     sessionMetaRef.current = { token: saved.token, loggedInAt: saved.loggedInAt };
     setSessionUser(profile);
+    if (profile.uid) {
+      setFirebaseUid(profile.uid);
+      void upsertUserAndChannel(profile.uid, profile, {
+        privateAccount: privacySettings.privateAccount,
+        dmPermission: privacySettings.dmPermission,
+        theme,
+      }).catch(() => {});
+    }
     setActiveTab('home');
     setStudioOpen(false);
     setWatchingVideoId(null);
@@ -553,15 +777,19 @@ export default function App() {
 
   const handleLogout = () => {
     stopHostCamera();
+    void signOut(auth).catch(() => {});
     clearPersistentSession();
     sessionMetaRef.current = {};
+    setFirebaseUid(null);
     setSessionUser(null);
     setViewingCreatorId(null);
     setShareTarget(null);
     setDmInitialCreatorId(null);
+    setActiveDmPeerId(null);
     setStudioOpen(false);
     setExploreOpen(false);
     setNotificationsDrawerOpen(false);
+    setSettingsOpen(false);
     setWatchingVideoId(null);
     setWatchingLiveId(null);
     setMiniPlayer(null);
@@ -610,13 +838,14 @@ export default function App() {
   }, []);
 
   const handleMessageCreator = useCallback((creatorId: string) => {
+    setActiveDmPeerId(creatorId);
     setDmInitialCreatorId(creatorId);
     setUnreadCreatorIds((prev) => prev.filter((id) => id !== creatorId));
     setDmOpen(true);
   }, []);
 
   const handleOpenVideo = (id: string, startAt = 0) => {
-    const target = items.find((i) => i.id === id);
+    const target = mergedItems.find((i) => i.id === id);
     if (target?.type === 'live') {
       handleOpenLive(id);
       return;
@@ -627,9 +856,13 @@ export default function App() {
     setStudioOpen(false);
     setExploreOpen(false);
     setWatchInitialTime(startAt);
-    setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, views: item.views + 1 } : item))
-    );
+    if (target?.cloudBacked && firebaseUid) {
+      void incrementCloudVideoView(id);
+    } else {
+      setItems((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, views: item.views + 1 } : item))
+      );
+    }
     recordWatchHistory(id);
     setWatchingVideoId(id);
   };
@@ -694,13 +927,29 @@ export default function App() {
   };
 
   const handleToggleLike = (id: string) => {
-    setLikedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    const alreadyLiked = likedIds.includes(id);
+    const alreadyDisliked = dislikedIds.includes(id);
+    setLikedIds((prev) => (alreadyLiked ? prev.filter((x) => x !== id) : [...prev, id]));
     setDislikedIds((prev) => prev.filter((x) => x !== id));
+    const target = mergedItems.find((i) => i.id === id);
+    if (target?.cloudBacked && firebaseUid) {
+      const prevKind = alreadyLiked ? 'like' : alreadyDisliked ? 'dislike' : null;
+      const nextKind = alreadyLiked ? null : 'like';
+      void toggleCloudVideoReaction(id, firebaseUid, nextKind, prevKind).catch(() => {});
+    }
   };
 
   const handleToggleDislike = (id: string) => {
-    setDislikedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    const alreadyLiked = likedIds.includes(id);
+    const alreadyDisliked = dislikedIds.includes(id);
+    setDislikedIds((prev) => (alreadyDisliked ? prev.filter((x) => x !== id) : [...prev, id]));
     setLikedIds((prev) => prev.filter((x) => x !== id));
+    const target = mergedItems.find((i) => i.id === id);
+    if (target?.cloudBacked && firebaseUid) {
+      const prevKind = alreadyLiked ? 'like' : alreadyDisliked ? 'dislike' : null;
+      const nextKind = alreadyDisliked ? null : 'dislike';
+      void toggleCloudVideoReaction(id, firebaseUid, nextKind, prevKind).catch(() => {});
+    }
   };
 
   const handleToggleSave = (id: string) => {
@@ -710,8 +959,16 @@ export default function App() {
   };
 
   const handleToggleSubscribe = (creatorId: string) => {
-    const already = subscribedIds.includes(creatorId);
+    const already = effectiveSubscribedIds.includes(creatorId);
     const creator = getCreator(creatorId);
+    if (firebaseUid && creatorId !== firebaseUid && creatorId !== 'me') {
+      void toggleCloudSubscription(
+        firebaseUid,
+        creatorId,
+        already,
+        cloudChannelIdSet.has(creatorId)
+      ).catch(() => {});
+    }
     setSubscribedIds((prev) =>
       already ? prev.filter((x) => x !== creatorId) : [...prev, creatorId]
     );
@@ -727,6 +984,9 @@ export default function App() {
   const handleTogglePrivateAccount = () => {
     setPrivacySettings((prev) => {
       const next = !prev.privateAccount;
+      if (firebaseUid) {
+        void updateUserPrivacySettings(firebaseUid, { privateAccount: next }).catch(() => {});
+      }
       showToast(next ? 'Private Account enabled' : 'Account is now Public');
       return { ...prev, privateAccount: next };
     });
@@ -734,6 +994,9 @@ export default function App() {
 
   const handleSetDmPermission = (dmPermission: DMPrivacy) => {
     setPrivacySettings((prev) => ({ ...prev, dmPermission }));
+    if (firebaseUid) {
+      void updateUserPrivacySettings(firebaseUid, { dmPermission }).catch(() => {});
+    }
     showToast(
       dmPermission === 'subscribers'
         ? 'Direct messages: Subscribers Only'
@@ -893,9 +1156,13 @@ export default function App() {
     } catch {
       showToast(`Ready to share: ${item.title}`);
     }
-    setItems((prev) =>
-      prev.map((i) => (i.id === item.id ? { ...i, shares: i.shares + 1 } : i))
-    );
+    if (item.cloudBacked) {
+      void incrementCloudVideoShare(item.id);
+    } else {
+      setItems((prev) =>
+        prev.map((i) => (i.id === item.id ? { ...i, shares: i.shares + 1 } : i))
+      );
+    }
   };
 
   const handleSendMediaToDM = (creatorId: string, item: MediaItem) => {
@@ -1010,6 +1277,11 @@ export default function App() {
   };
 
   const handleAddComment = (itemId: string, text: string) => {
+    const target = mergedItems.find((i) => i.id === itemId);
+    if (target?.cloudBacked && firebaseUid) {
+      void addCloudComment(itemId, firebaseUid, activeProfile, text).catch(() => {});
+      return;
+    }
     const newComment = {
       id: makeId('cm'),
       authorId: activeProfile.id,
@@ -1017,6 +1289,7 @@ export default function App() {
       authorHandle: activeProfile.handle,
       authorInitials: activeProfile.initials,
       authorGradient: activeProfile.avatarGradient,
+      authorAvatarUrl: activeProfile.avatarUrl,
       text,
       createdAt: 'Just now',
       likes: 0,
@@ -1043,8 +1316,19 @@ export default function App() {
   };
 
   const handlePublishUpload = (newItem: MediaItem, persistable: boolean) => {
-    if (!persistable) nonPersistableIdsRef.current.add(newItem.id);
-    setItems((prev) => [{ ...newItem, visibility: 'public' }, ...prev]);
+    const isCloudUpload = Boolean(firebaseUid);
+    if (isCloudUpload && firebaseUid) {
+      void createCloudVideo(firebaseUid, activeProfile, {
+        ...newItem,
+        creatorId: firebaseUid,
+        visibility: 'public',
+      }).catch(() => {
+        showToast('Saved locally — cloud sync failed. Please check your connection.');
+      });
+    } else {
+      if (!persistable) nonPersistableIdsRef.current.add(newItem.id);
+      setItems((prev) => [{ ...newItem, visibility: 'public' }, ...prev]);
+    }
     setWatchingVideoId(null);
     setWatchingLiveId(null);
     setStudioOpen(false);
@@ -1052,32 +1336,21 @@ export default function App() {
     if (newItem.type === 'short') {
       setInitialShortId(newItem.id);
       setActiveTab('shorts');
-      showToast('Published to Shorts & your profile');
+      showToast(
+        isCloudUpload
+          ? 'Published to global Shorts feed!'
+          : 'Published to Shorts & your profile'
+      );
     } else {
       setActiveCategory('All');
       setSearchQuery('');
       setActiveTab('home');
-      showToast('Video published to Home & You');
-    }
-
-    // Auto-notification: simulated creator interaction on the user's new upload
-    const admirer = SEED_CREATORS[Math.floor(Math.random() * SEED_CREATORS.length)];
-    const actionLabel = newItem.type === 'short' ? 'Short' : 'video';
-    const interactTimer = window.setTimeout(() => {
-      setItems((prev) =>
-        prev.map((item) =>
-          item.id === newItem.id ? { ...item, likes: item.likes + 1 } : item
-        )
+      showToast(
+        isCloudUpload
+          ? 'Published to global Vynex feed!'
+          : 'Video published to Home & You'
       );
-      pushNotification({
-        creatorId: admirer.id,
-        kind: 'like',
-        bucket: 'new',
-        text: `liked your new ${actionLabel}: "${newItem.title}"`,
-        targetItemId: newItem.id,
-      });
-    }, 4500);
-    replyTimersRef.current.push(interactTimer);
+    }
   };
 
   const handleStartLive = (liveItem: MediaItem, stream: MediaStream | null) => {
@@ -1085,7 +1358,15 @@ export default function App() {
     setHostMediaStream(stream);
     setMiniPlayer(null);
     setStudioOpen(false);
-    setItems((prev) => [{ ...liveItem, visibility: 'public' }, ...prev]);
+    if (firebaseUid) {
+      void createCloudVideo(firebaseUid, activeProfile, {
+        ...liveItem,
+        creatorId: firebaseUid,
+        visibility: 'public',
+      }).catch(() => {});
+    } else {
+      setItems((prev) => [{ ...liveItem, visibility: 'public' }, ...prev]);
+    }
     setWatchingVideoId(null);
     setWatchingLiveId(liveItem.id);
     recordWatchHistory(liveItem.id);
@@ -1094,13 +1375,18 @@ export default function App() {
 
   const handleEndBroadcast = (streamId: string) => {
     stopHostCamera();
-    setItems((prev) =>
-      prev.map((i) =>
-        i.id === streamId
-          ? { ...i, type: 'video', isLive: false, uploadedAt: 'Stream replay · Just ended' }
-          : i
-      )
-    );
+    const target = mergedItems.find((i) => i.id === streamId);
+    if (target?.cloudBacked && firebaseUid) {
+      void updateCloudVideo(streamId, { isLive: false }).catch(() => {});
+    } else {
+      setItems((prev) =>
+        prev.map((i) =>
+          i.id === streamId
+            ? { ...i, type: 'video', isLive: false, uploadedAt: 'Stream replay · Just ended' }
+            : i
+        )
+      );
+    }
     setWatchingLiveId(null);
     setActiveTab('profile');
     showToast('Broadcast ended — replay saved to your profile');
@@ -1127,11 +1413,23 @@ export default function App() {
 
   // Studio actions
   const handleEditItemTitle = (itemId: string, nextTitle: string) => {
-    setItems((prev) => prev.map((i) => (i.id === itemId ? { ...i, title: nextTitle } : i)));
+    const target = mergedItems.find((i) => i.id === itemId);
+    if (target?.cloudBacked && firebaseUid) {
+      void updateCloudVideo(itemId, { title: nextTitle }).catch(() => {});
+    } else {
+      setItems((prev) => prev.map((i) => (i.id === itemId ? { ...i, title: nextTitle } : i)));
+    }
     showToast('Title updated');
   };
 
   const handleToggleItemVisibility = (itemId: string) => {
+    const target = mergedItems.find((i) => i.id === itemId);
+    if (target?.cloudBacked && firebaseUid) {
+      const next = target.visibility === 'private' ? 'public' : 'private';
+      void updateCloudVideo(itemId, { visibility: next }).catch(() => {});
+      showToast(next === 'private' ? 'Set to Private' : 'Set to Public');
+      return;
+    }
     setItems((prev) =>
       prev.map((i) => {
         if (i.id !== itemId) return i;
@@ -1143,6 +1441,10 @@ export default function App() {
   };
 
   const handleDeleteItem = (id: string) => {
+    const target = mergedItems.find((i) => i.id === id);
+    if (target?.cloudBacked && firebaseUid) {
+      void deleteCloudVideo(id).catch(() => {});
+    }
     setItems((prev) => prev.filter((item) => item.id !== id));
     setSavedIds((prev) => prev.filter((x) => x !== id));
     setLikedIds((prev) => prev.filter((x) => x !== id));
@@ -1166,7 +1468,17 @@ export default function App() {
         ...patch,
         initials: getInitials(nextName),
       };
-      // Sync updated handle/name back into saved Google account list if matching email
+      if (firebaseUid) {
+        void updateChannelProfile(firebaseUid, {
+          name: updated.name,
+          handle: updated.handle,
+          initials: updated.initials,
+          avatarGradient: updated.avatarGradient,
+          avatarUrl: updated.avatarUrl,
+          bio: updated.bio,
+          location: updated.location,
+        }).catch(() => {});
+      }
       if (updated.authProvider === 'google') {
         setSavedGoogleAccounts((list) =>
           list.map((g) =>
@@ -1209,8 +1521,15 @@ export default function App() {
     }
   };
 
-  // Direct Messages with 2s simulated auto-reply + auto-notification
+  // Direct Messages: real-time Firestore for cloud users, simulated reply for demo creators
   const handleSendMessage = (creatorId: string, text: string) => {
+    if (firebaseUid && cloudChannelIdSet.has(creatorId) && creatorId !== firebaseUid) {
+      void sendCloudChatMessage(firebaseUid, creatorId, text).catch(() => {
+        showToast('Failed to send message. Please check your connection.');
+      });
+      return;
+    }
+
     const outMsg: ChatMessage = {
       id: makeId('m'),
       senderId: 'me',
@@ -1259,6 +1578,17 @@ export default function App() {
   };
 
   const handleToggleMessageLike = (creatorId: string, messageId: string) => {
+    if (firebaseUid && cloudChannelIdSet.has(creatorId)) {
+      const existingMsg = (cloudDmThreads[creatorId] || []).find((m) => m.id === messageId);
+      if (existingMsg) {
+        void toggleCloudMessageLike(
+          makeChatId(firebaseUid, creatorId),
+          messageId,
+          !existingMsg.liked
+        ).catch(() => {});
+        return;
+      }
+    }
     setThreads((prev) => ({
       ...prev,
       [creatorId]: (prev[creatorId] || []).map((m) =>
@@ -1268,17 +1598,13 @@ export default function App() {
   };
 
   const handleSelectDMContact = (creatorId: string) => {
+    setActiveDmPeerId(creatorId);
     setUnreadCreatorIds((prev) => prev.filter((id) => id !== creatorId));
   };
 
   const viewingCreator = useMemo(
     () => (viewingCreatorId ? getCreator(viewingCreatorId) : null),
     [viewingCreatorId, getCreator]
-  );
-
-  const userCommunityPosts = useMemo(
-    () => communityPosts.filter((p) => p.creatorId === activeProfile.id),
-    [communityPosts, activeProfile.id]
   );
 
   // Full-screen Auth Gate before entering the app
@@ -1332,6 +1658,15 @@ export default function App() {
         }}
         unreadDMCount={unreadCreatorIds.length}
         onOpenQRScan={() => handleOpenQR('scan')}
+        showSettings={
+          activeTab === 'profile' &&
+          !watchingVideo &&
+          !watchingLive &&
+          !studioOpen &&
+          !viewingCreator &&
+          !exploreOpen
+        }
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <div className="flex flex-1 min-w-0">
@@ -1343,7 +1678,7 @@ export default function App() {
             setUploadOpen(true);
           }}
           isWatching={Boolean(watchingVideo || watchingLive || studioOpen || viewingCreator)}
-          subscriptionsCount={subscribedIds.length}
+          subscriptionsCount={effectiveSubscribedIds.length}
           currentUser={activeProfile}
         />
 
@@ -1353,8 +1688,11 @@ export default function App() {
               creator={viewingCreator}
               items={publicItems.filter((i) => i.creatorId === viewingCreator.id)}
               communityPosts={communityPosts.filter((p) => p.creatorId === viewingCreator.id)}
-              isOwnChannel={viewingCreator.id === activeProfile.id}
-              subscribed={subscribedIds.includes(viewingCreator.id)}
+              isOwnChannel={
+                viewingCreator.id === activeProfile.id ||
+                (firebaseUid !== null && viewingCreator.id === firebaseUid)
+              }
+              subscribed={effectiveSubscribedIds.includes(viewingCreator.id)}
               savedIds={savedIds}
               onBack={() => setViewingCreatorId(null)}
               onToggleSubscribe={handleToggleSubscribe}
@@ -1383,14 +1721,14 @@ export default function App() {
           ) : exploreOpen && !studioOpen && !watchingLive && !watchingVideo ? (
             <ExploreView
               items={publicItems}
-              creators={SEED_CREATORS}
+              creators={allCreators}
               searchQuery={searchQuery}
               onClearSearch={() => setSearchQuery('')}
               onClose={() => {
                 setExploreOpen(false);
                 setSearchQuery('');
               }}
-              subscribedIds={subscribedIds}
+              subscribedIds={effectiveSubscribedIds}
               getCreator={getCreator}
               onOpenVideo={(id) => handleOpenVideo(id, 0)}
               onOpenShort={handleOpenShort}
@@ -1417,7 +1755,7 @@ export default function App() {
               creator={getCreator(watchingLive.creatorId)}
               currentUser={activeProfile}
               hostMediaStream={hostMediaStream}
-              subscribed={subscribedIds.includes(watchingLive.creatorId)}
+              subscribed={effectiveSubscribedIds.includes(watchingLive.creatorId)}
               liked={likedIds.includes(watchingLive.id)}
               onBack={() => setWatchingLiveId(null)}
               onEndBroadcast={handleEndBroadcast}
@@ -1436,8 +1774,11 @@ export default function App() {
               disliked={dislikedIds.includes(watchingVideo.id)}
               saved={savedIds.includes(watchingVideo.id)}
               isDownloaded={downloadedIds.includes(watchingVideo.id)}
-              subscribed={subscribedIds.includes(watchingVideo.creatorId)}
-              isOwnVideo={watchingVideo.creatorId === activeProfile.id}
+              subscribed={effectiveSubscribedIds.includes(watchingVideo.creatorId)}
+              isOwnVideo={
+                watchingVideo.creatorId === activeProfile.id ||
+                (firebaseUid !== null && watchingVideo.creatorId === firebaseUid)
+              }
               initialTime={watchInitialTime}
               onBack={(playing, time, dur) =>
                 handleBackFromWatch(watchingVideo.id, playing, time, dur)
@@ -1497,7 +1838,7 @@ export default function App() {
               likedIds={likedIds}
               savedIds={savedIds}
               downloadedIds={downloadedIds}
-              subscribedIds={subscribedIds}
+              subscribedIds={effectiveSubscribedIds}
               currentUserId={activeProfile.id}
               onToggleLike={handleToggleLike}
               onToggleSave={handleToggleSave}
@@ -1510,8 +1851,8 @@ export default function App() {
             />
           ) : activeTab === 'subscriptions' ? (
             <SubscriptionsView
-              creators={SEED_CREATORS.filter((c) => !blockedIds.includes(c.id))}
-              subscribedIds={subscribedIds}
+              creators={allCreators.filter((c) => !blockedIds.includes(c.id))}
+              subscribedIds={effectiveSubscribedIds}
               items={publicItems}
               savedIds={savedIds}
               getCreator={getCreator}
@@ -1533,7 +1874,6 @@ export default function App() {
               profile={activeProfile}
               takenHandles={takenHandles}
               onUpdateProfile={handleUpdateProfile}
-              onLogout={handleLogout}
               onOpenStudio={() => {
                 setStudioOpen(true);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1543,14 +1883,10 @@ export default function App() {
               historyEntries={historyEntries}
               downloadedRecords={downloads}
               getMediaById={getMediaById}
-              followingCount={activeProfile.baseFollowing + subscribedIds.length}
+              followingCount={activeProfile.baseFollowing + effectiveSubscribedIds.length}
               onOpenVideo={(id) => handleOpenVideo(id, 0)}
               onOpenShort={handleOpenShort}
               onOpenLive={handleOpenLive}
-              onOpenUpload={() => {
-                setUploadInitialMode('video');
-                setUploadOpen(true);
-              }}
               onDeleteItem={handleDeleteItem}
               onClearHistory={() => {
                 setHistoryEntries([]);
@@ -1563,26 +1899,7 @@ export default function App() {
                 setDownloads((prev) => prev.filter((d) => d.itemId !== id));
                 showToast('Removed from offline downloads');
               }}
-              showInstallButton={!isInstalled}
-              onInstallApp={handleInstallApp}
-              theme={theme}
-              onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              userCommunityPosts={userCommunityPosts}
-              currentUserAsCreator={currentUserAsCreator}
-              onVotePoll={handleVotePoll}
-              onTogglePollLike={handleTogglePollLike}
-              onDeletePoll={handleDeletePoll}
-              onOpenCreatePoll={() => {
-                setUploadInitialMode('poll');
-                setUploadOpen(true);
-              }}
-              onOpenCreator={handleOpenCreator}
               onOpenQR={() => handleOpenQR('my')}
-              privacySettings={privacySettings}
-              blockedCreators={blockedCreators}
-              onTogglePrivateAccount={handleTogglePrivateAccount}
-              onSetDmPermission={handleSetDmPermission}
-              onUnblockCreator={handleUnblockCreator}
             />
           )}
         </main>
@@ -1625,7 +1942,7 @@ export default function App() {
           setDmInitialCreatorId(null);
         }}
         creators={allCreators}
-        threads={threads}
+        threads={mergedThreads}
         typingCreatorId={typingCreatorId}
         unreadCreatorIds={unreadCreatorIds}
         initialCreatorId={dmInitialCreatorId}
@@ -1639,7 +1956,7 @@ export default function App() {
         onStartWatchParty={handleStartWatchParty}
         onCloseWatchParty={handleCloseWatchParty}
         blockedIds={blockedIds}
-        subscribedIds={subscribedIds}
+        subscribedIds={effectiveSubscribedIds}
         dmPermission={privacySettings.dmPermission}
         onReportCreator={handleOpenReportCreator}
         onBlockCreator={handleBlockCreator}
@@ -1661,7 +1978,7 @@ export default function App() {
 
       <FriendProfilePopup
         friend={scannedFriend}
-        isSubscribed={scannedFriend ? subscribedIds.includes(scannedFriend.id) : false}
+        isSubscribed={scannedFriend ? effectiveSubscribedIds.includes(scannedFriend.id) : false}
         onClose={() => setScannedFriend(null)}
         onToggleSubscribe={handleToggleSubscribe}
         onStartChat={handleMessageCreator}
@@ -1672,6 +1989,34 @@ export default function App() {
         target={reportTarget}
         onClose={() => setReportTarget(null)}
         onSubmit={handleSubmitReport}
+      />
+
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        profile={activeProfile}
+        theme={theme}
+        onToggleTheme={() =>
+          setTheme((t) => {
+            const next = t === 'dark' ? 'light' : 'dark';
+            if (firebaseUid) {
+              void updateUserPrivacySettings(firebaseUid, { theme: next }).catch(() => {});
+            }
+            return next;
+          })
+        }
+        privacySettings={privacySettings}
+        onTogglePrivateAccount={handleTogglePrivateAccount}
+        onSetDmPermission={handleSetDmPermission}
+        blockedCreators={blockedCreators}
+        onUnblockCreator={handleUnblockCreator}
+        onOpenCreator={(id) => {
+          setSettingsOpen(false);
+          handleOpenCreator(id);
+        }}
+        showInstallButton={!isInstalled}
+        onInstallApp={handleInstallApp}
+        onLogout={handleLogout}
       />
 
       <ShareSheet

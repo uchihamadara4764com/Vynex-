@@ -1,52 +1,40 @@
 import React, { useState } from 'react';
 import {
   ArrowUpRight,
-  Ban,
   BarChart3,
   Bookmark,
+  Camera,
   Clapperboard,
   Clock,
   Download,
   Edit3,
   Film,
+  Loader2,
   Lock,
-  LogOut,
   MapPin,
-  MessageSquareText,
-  Moon,
-  Plus,
   QrCode,
-  Shield,
-  Smartphone,
-  Sun,
   Trash2,
 } from 'lucide-react';
 import { IMG_COAST } from '../data/seed';
+import { isCloudinaryConfigured, uploadToCloudinary } from '../lib/cloudinary';
 import {
-  CommunityPost,
-  Creator,
-  DMPrivacy,
   DownloadedItem,
   MediaItem,
-  PrivacySettings,
-  ThemeMode,
   UserProfile,
   WatchHistoryEntry,
 } from '../types';
 import { formatCompact } from '../utils/format';
 import { checkUsernameAvailability } from '../utils/username';
 import { Avatar } from './Avatar';
-import { CommunityPostCard } from './CommunityPostCard';
 import { MediaVisual } from './MediaVisual';
 import { UsernameField } from './UsernameField';
 
-type ProfileTab = 'videos' | 'shorts' | 'community' | 'history' | 'saved' | 'downloads';
+type ProfileTab = 'videos' | 'shorts' | 'history' | 'saved' | 'downloads';
 
 interface ProfileViewProps {
   profile: UserProfile;
   takenHandles: string[];
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
-  onLogout: () => void;
   onOpenStudio: () => void;
   userItems: MediaItem[];
   savedItems: MediaItem[];
@@ -57,36 +45,17 @@ interface ProfileViewProps {
   onOpenVideo: (id: string) => void;
   onOpenShort: (id: string) => void;
   onOpenLive: (id: string) => void;
-  onOpenUpload: () => void;
   onDeleteItem: (id: string) => void;
   onClearHistory: () => void;
   onRemoveHistoryItem: (id: string) => void;
   onRemoveDownload: (id: string) => void;
-  showInstallButton?: boolean;
-  onInstallApp?: () => void;
-  theme: ThemeMode;
-  onToggleTheme: () => void;
-  userCommunityPosts: CommunityPost[];
-  currentUserAsCreator: Creator;
-  onVotePoll: (postId: string, optionId: string) => void;
-  onTogglePollLike: (postId: string) => void;
-  onDeletePoll: (postId: string) => void;
-  onOpenCreatePoll: () => void;
-  onOpenCreator: (creatorId: string) => void;
   onOpenQR: () => void;
-  // Privacy & Safety
-  privacySettings: PrivacySettings;
-  blockedCreators: Creator[];
-  onTogglePrivateAccount: () => void;
-  onSetDmPermission: (mode: DMPrivacy) => void;
-  onUnblockCreator: (creatorId: string) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   takenHandles,
   onUpdateProfile,
-  onLogout,
   onOpenStudio,
   userItems,
   savedItems,
@@ -97,34 +66,39 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenVideo,
   onOpenShort,
   onOpenLive,
-  onOpenUpload,
   onDeleteItem,
   onClearHistory,
   onRemoveHistoryItem,
   onRemoveDownload,
-  showInstallButton = false,
-  onInstallApp,
-  theme,
-  onToggleTheme,
-  userCommunityPosts,
-  currentUserAsCreator,
-  onVotePoll,
-  onTogglePollLike,
-  onDeletePoll,
-  onOpenCreatePoll,
-  onOpenCreator,
   onOpenQR,
-  privacySettings,
-  blockedCreators,
-  onTogglePrivateAccount,
-  onSetDmPermission,
-  onUnblockCreator,
 }) => {
   const [tab, setTab] = useState<ProfileTab>('videos');
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState(profile.name);
   const [handleDraft, setHandleDraft] = useState(profile.handle.replace(/^@/, ''));
   const [bioDraft, setBioDraft] = useState(profile.bio);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+
+  const handleAvatarUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setAvatarError('');
+    if (!isCloudinaryConfigured()) {
+      setAvatarError(
+        'Add VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET to upload avatars to the cloud.'
+      );
+      return;
+    }
+    setAvatarUploading(true);
+    try {
+      const res = await uploadToCloudinary(file);
+      onUpdateProfile({ avatarUrl: res.secureUrl });
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Avatar upload failed.');
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
 
   const handleStatus = checkUsernameAvailability(handleDraft, takenHandles, profile.handle);
 
@@ -151,14 +125,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const tabs: { id: ProfileTab; label: string; count: number; icon: React.ReactNode }[] = [
     { id: 'videos', label: 'Videos', count: videos.length, icon: <Film className="w-4 h-4" /> },
     { id: 'shorts', label: 'Shorts', count: shorts.length, icon: <Clapperboard className="w-4 h-4" /> },
-    {
-      id: 'community',
-      label: 'Community',
-      count: userCommunityPosts.length,
-      icon: <MessageSquareText className="w-4 h-4" />,
-    },
     { id: 'history', label: 'History', count: historyEntries.length, icon: <Clock className="w-4 h-4" /> },
-    { id: 'saved', label: 'Watch Later', count: savedItems.length, icon: <Bookmark className="w-4 h-4" /> },
+    { id: 'saved', label: 'Saved', count: savedItems.length, icon: <Bookmark className="w-4 h-4" /> },
     { id: 'downloads', label: 'Downloads', count: downloadedRecords.length, icon: <Download className="w-4 h-4" /> },
   ];
 
@@ -179,12 +147,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <div className="px-4 sm:px-6 -mt-12 sm:-mt-14 relative z-10">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="flex items-end gap-4">
-            <Avatar
-              initials={profile.initials}
-              gradient={profile.avatarGradient}
-              size="xl"
-              className="ring-4 ring-[#0a0a0d] rounded-full"
-            />
+            <div className="relative shrink-0">
+              <Avatar
+                initials={profile.initials}
+                gradient={profile.avatarGradient}
+                src={profile.avatarUrl}
+                alt={profile.name}
+                size="xl"
+                className="ring-4 ring-[#0a0a0d] rounded-full"
+              />
+              {editing && (
+                <label
+                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#ff4747] hover:bg-[#e63b3b] text-white flex items-center justify-center cursor-pointer shadow-md ring-2 ring-[#0a0a0d]"
+                  title="Change avatar photo"
+                >
+                  {avatarUploading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={avatarUploading}
+                    onChange={(e) => handleAvatarUpload(e.target.files?.[0])}
+                  />
+                </label>
+              )}
+            </div>
             <div className="pb-1 min-w-0">
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight truncate">
                 {profile.name}
@@ -202,23 +193,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pb-1">
+          <div className="flex items-center gap-2 pb-1">
             <button
+              type="button"
               onClick={onOpenStudio}
-              className="px-3.5 h-9 rounded-full bg-gradient-to-r from-[#6366f1] via-[#a855f7] to-[#f43f5e] text-xs font-semibold text-white flex items-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shadow-sm"
+              className="px-3.5 h-9 rounded-full bg-gradient-to-r from-[#6366f1] via-[#a855f7] to-[#f43f5e] text-xs font-semibold text-white flex items-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shadow-sm shrink-0"
             >
               <BarChart3 className="w-3.5 h-3.5" />
               Vynex Studio
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={() => {
                 setNameDraft(profile.name);
                 setHandleDraft(profile.handle.replace(/^@/, ''));
                 setBioDraft(profile.bio);
                 setEditing((v) => !v);
               }}
-              className="px-3.5 h-9 rounded-full bg-[#18181f] hover:bg-[#23232d] border border-white/[0.09] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="px-3.5 h-9 rounded-full bg-[#18181f] hover:bg-[#23232d] border border-white/[0.09] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <Edit3 className="w-3.5 h-3.5" />
               {editing ? 'Cancel' : 'Edit profile'}
@@ -226,34 +219,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               type="button"
               onClick={onOpenQR}
-              className="px-3.5 h-9 rounded-full bg-[#18181f] hover:bg-[#23232d] border border-white/[0.12] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              aria-label="Open My QR Code and Scanner"
+              className="w-9 h-9 rounded-full bg-[#18181f] hover:bg-[#23232d] border border-white/[0.12] text-white flex items-center justify-center transition-colors shrink-0"
+              aria-label="My QR Code and Scanner"
+              title="QR Code"
             >
-              <QrCode className="w-3.5 h-3.5 text-[#ff4d6d]" />
-              QR Code
-            </button>
-            <button
-              onClick={onOpenUpload}
-              className="px-3.5 h-9 rounded-full bg-[#ff4747] hover:bg-[#e63b3b] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              Upload
-            </button>
-            {showInstallButton && onInstallApp && (
-              <button
-                onClick={onInstallApp}
-                className="px-3.5 h-9 rounded-full bg-[#181822] hover:bg-[#242434] border border-[#6366f1]/40 text-xs font-semibold text-[#c7d2fe] hover:text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <Smartphone className="w-3.5 h-3.5 text-[#818cf8]" />
-                Install Vynex App
-              </button>
-            )}
-            <button
-              onClick={onLogout}
-              className="px-3.5 h-9 rounded-full bg-transparent hover:bg-white/[0.08] border border-white/[0.12] text-xs font-semibold text-zinc-300 hover:text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Log Out
+              <QrCode className="w-4 h-4 text-[#ff4d6d]" />
             </button>
           </div>
         </div>
@@ -279,6 +249,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         {/* Bio / Inline Editor */}
+        {avatarError && (
+          <p className="mt-3 text-xs text-amber-400 font-medium">{avatarError}</p>
+        )}
         {editing ? (
           <form
             onSubmit={handleSaveBio}
@@ -338,185 +311,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </p>
         )}
 
-        {/* Appearance / Theme Toggle (Dark Mode / Light Mode) */}
-        <div className="mt-5 max-w-md rounded-2xl bg-[#181818] border border-white/[0.08] px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-white/[0.08] flex items-center justify-center text-zinc-100 shrink-0">
-              {theme === 'dark' ? (
-                <Moon className="w-4 h-4" />
-              ) : (
-                <Sun className="w-4 h-4 text-amber-500" />
-              )}
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-white">Appearance</p>
-              <p className="text-xs text-zinc-400">
-                {theme === 'dark' ? 'YouTube Dark Theme' : 'YouTube Light Theme'}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            role="switch"
-            aria-checked={theme === 'light'}
-            aria-label="Toggle Light Mode"
-            className="inline-flex items-center gap-2 shrink-0"
-          >
-            <span className="text-xs font-medium text-zinc-400">
-              {theme === 'dark' ? 'Dark' : 'Light'}
-            </span>
-            <span
-              className={`w-11 h-6 rounded-full relative transition-colors ${
-                theme === 'light' ? 'bg-[#ff0033]' : 'bg-white/[0.16]'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${
-                  theme === 'light' ? 'left-[22px]' : 'left-0.5'
-                }`}
-              />
-            </span>
-          </button>
-        </div>
-
-        {/* Privacy & Safety Settings Card */}
-        <div className="mt-3 max-w-2xl rounded-2xl bg-[#181818] border border-white/[0.08] p-4 space-y-4">
-          <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-full bg-white/[0.08] flex items-center justify-center text-zinc-100 shrink-0">
-              <Shield className="w-4 h-4" />
-            </span>
-            <div>
-              <h2 className="text-sm font-semibold text-white">Privacy &amp; Safety</h2>
-              <p className="text-[11.5px] text-zinc-400">
-                Control who can see your profile, message you, and manage blocked users.
-              </p>
-            </div>
-          </div>
-
-          <div className="h-px bg-white/[0.07]" />
-
-          {/* Private Account Toggle */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-zinc-100 flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                Private Account
-              </p>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                {privacySettings.privateAccount
-                  ? 'Only approved subscribers can view your activity.'
-                  : 'Anyone on Vynex can view your public channel and videos.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onTogglePrivateAccount}
-              role="switch"
-              aria-checked={privacySettings.privateAccount}
-              aria-label="Toggle Private Account"
-              className={`w-11 h-6 rounded-full relative transition-colors shrink-0 ${
-                privacySettings.privateAccount ? 'bg-[#ff0033]' : 'bg-white/[0.16]'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${
-                  privacySettings.privateAccount ? 'left-[22px]' : 'left-0.5'
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Allow Direct Messages */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-zinc-100">Allow Direct Messages</p>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Choose who can start a direct chat with you.
-              </p>
-            </div>
-            <div
-              className="inline-flex rounded-full bg-white/[0.07] p-1 shrink-0 self-start sm:self-auto"
-              role="group"
-              aria-label="Allow Direct Messages from"
-            >
-              {(['everyone', 'subscribers'] as DMPrivacy[]).map((mode) => {
-                const active = privacySettings.dmPermission === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => onSetDmPermission(mode)}
-                    className={`px-3 h-7 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-[#f1f1f1] text-[#0f0f0f]'
-                        : 'text-zinc-300 hover:text-white'
-                    }`}
-                  >
-                    {mode === 'everyone' ? 'Everyone' : 'Subscribers Only'}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="h-px bg-white/[0.07]" />
-
-          {/* Blocked Users List */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-sm font-medium text-zinc-100 flex items-center gap-1.5">
-                <Ban className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                Blocked Users
-              </p>
-              <span className="text-xs font-mono tabular-nums text-zinc-500">
-                {blockedCreators.length}
-              </span>
-            </div>
-
-            {blockedCreators.length === 0 ? (
-              <p className="text-xs text-zinc-500 py-1">No blocked users.</p>
-            ) : (
-              <div className="space-y-2">
-                {blockedCreators.map((creator) => (
-                  <div
-                    key={creator.id}
-                    className="rounded-xl bg-[#121217] border border-white/[0.07] px-3 py-2 flex items-center justify-between gap-3"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenCreator(creator.id)}
-                      className="flex items-center gap-2.5 min-w-0 text-left group"
-                    >
-                      <Avatar
-                        initials={creator.initials}
-                        gradient={creator.avatarGradient}
-                        src={creator.avatarUrl}
-                        alt={creator.name}
-                        size="sm"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-white group-hover:underline truncate">
-                          {creator.name}
-                        </p>
-                        <p className="text-[11px] text-zinc-400 truncate">{creator.handle}</p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUnblockCreator(creator.id)}
-                      className="px-3 h-7 rounded-full bg-white/[0.1] hover:bg-white/[0.18] text-xs font-semibold text-white shrink-0 transition-colors"
-                    >
-                      Unblock
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
         {/* Content & Library Tabs */}
         <div className="mt-7 border-b border-white/[0.08] flex items-center gap-1 sm:gap-3 overflow-x-auto no-scrollbar">
           {tabs.map((t) => {
@@ -545,9 +339,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {tab === 'videos' &&
             (videos.length === 0 ? (
               <EmptyGrid
-                label="No videos or live broadcasts uploaded yet"
-                action="Upload or Go Live"
-                onAction={onOpenUpload}
+                label="No videos or live broadcasts uploaded yet. Tap + in the bottom bar to share one."
               />
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -597,9 +389,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {tab === 'shorts' &&
             (shorts.length === 0 ? (
               <EmptyGrid
-                label="No Shorts or Reels uploaded yet"
-                action="Upload a Short"
-                onAction={onOpenUpload}
+                label="No Shorts or Reels uploaded yet. Tap + in the bottom bar to create one."
               />
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
@@ -628,37 +418,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ))}
               </div>
             ))}
-
-          {tab === 'community' && (
-            <div className="max-w-2xl space-y-4">
-              <button
-                type="button"
-                onClick={onOpenCreatePoll}
-                className="w-full py-3 rounded-xl border border-dashed border-white/[0.18] hover:border-[#ff0033]/70 bg-[#181818] text-sm font-medium text-zinc-200 flex items-center justify-center gap-2 transition-colors"
-              >
-                <Plus className="w-4 h-4 text-[#ff0033]" />
-                Create Community Poll
-              </button>
-              {userCommunityPosts.length === 0 ? (
-                <div className="py-12 text-center rounded-2xl bg-[#111116] border border-white/[0.06] text-sm text-zinc-400">
-                  Ask your subscribers a question using a Community poll.
-                </div>
-              ) : (
-                userCommunityPosts.map((post) => (
-                  <CommunityPostCard
-                    key={post.id}
-                    post={post}
-                    creator={currentUserAsCreator}
-                    onVote={onVotePoll}
-                    onToggleLike={onTogglePollLike}
-                    onOpenCreator={onOpenCreator}
-                    canDelete
-                    onDelete={onDeletePoll}
-                  />
-                ))
-              )}
-            </div>
-          )}
 
           {tab === 'history' && (
             <div className="space-y-4">
@@ -730,7 +489,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {tab === 'saved' &&
             (savedItems.length === 0 ? (
               <div className="py-14 text-center rounded-2xl bg-[#111116] border border-white/[0.06] text-sm text-zinc-400">
-                Tap the bookmark icon on any video, Short, or post to save it to Watch Later.
+                Tap the bookmark icon on any video or Short to save it here.
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -815,18 +574,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   );
 };
 
-const EmptyGrid: React.FC<{ label: string; action: string; onAction: () => void }> = ({
-  label,
-  action,
-  onAction,
-}) => (
-  <div className="py-14 text-center rounded-2xl bg-[#111116] border border-white/[0.06]">
+const EmptyGrid: React.FC<{ label: string }> = ({ label }) => (
+  <div className="py-14 text-center rounded-2xl bg-[#111116] border border-white/[0.06] px-4">
     <p className="text-sm text-zinc-400">{label}</p>
-    <button
-      onClick={onAction}
-      className="mt-4 px-4 py-2 rounded-xl bg-white text-[#0a0a0d] text-xs font-semibold hover:bg-zinc-200 transition-colors"
-    >
-      {action}
-    </button>
   </div>
 );

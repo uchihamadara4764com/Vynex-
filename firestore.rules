@@ -1,0 +1,423 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helper Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidChatId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isSafeOptionalUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https://.*'));
+    }
+
+    // 3. Entity Validation Blueprints (NO existing()/diff() inside helpers)
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'authProvider', 'privateAccount', 'dmPermission', 'theme', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'authProvider', 'privateAccount', 'dmPermission', 'theme', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.email is string && data.email.size() <= 254 &&
+        data.authProvider in ['google', 'email'] &&
+        data.privateAccount is bool &&
+        data.dmPermission in ['everyone', 'subscribers'] &&
+        data.theme in ['dark', 'light'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChannel(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'handle', 'initials', 'avatarGradient', 'avatarUrl',
+          'bio', 'location', 'subscribersCount', 'verified', 'online', 'visibility', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'handle', 'initials', 'avatarGradient', 'avatarUrl',
+          'bio', 'location', 'subscribersCount', 'verified', 'online', 'visibility', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
+        data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
+        data.avatarGradient is string && data.avatarGradient.size() >= 1 && data.avatarGradient.size() <= 200 &&
+        isSafeOptionalUrl(data.avatarUrl, 1000) &&
+        data.bio is string && data.bio.size() <= 500 &&
+        data.location is string && data.location.size() <= 100 &&
+        data.subscribersCount is number && data.subscribersCount >= 0 &&
+        data.verified is bool &&
+        data.online is bool &&
+        data.visibility == 'public' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVideo(data) {
+      return data.keys().hasAll([
+          'id', 'type', 'creatorId', 'creatorName', 'creatorHandle', 'creatorInitials',
+          'creatorGradient', 'creatorAvatarUrl', 'title', 'caption', 'description',
+          'category', 'mediaUrl', 'mediaKind', 'duration', 'durationSec', 'isLive',
+          'aspectRatio', 'views', 'likesCount', 'dislikesCount', 'sharesCount',
+          'commentsCount', 'visibility', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'type', 'creatorId', 'creatorName', 'creatorHandle', 'creatorInitials',
+          'creatorGradient', 'creatorAvatarUrl', 'title', 'caption', 'description',
+          'category', 'mediaUrl', 'mediaKind', 'duration', 'durationSec', 'isLive',
+          'aspectRatio', 'views', 'likesCount', 'dislikesCount', 'sharesCount',
+          'commentsCount', 'visibility', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.type in ['video', 'short', 'live'] &&
+        isValidId(data.creatorId) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.creatorHandle is string && data.creatorHandle.size() >= 2 && data.creatorHandle.size() <= 40 &&
+        data.creatorInitials is string && data.creatorInitials.size() >= 1 && data.creatorInitials.size() <= 4 &&
+        data.creatorGradient is string && data.creatorGradient.size() >= 1 && data.creatorGradient.size() <= 200 &&
+        isSafeOptionalUrl(data.creatorAvatarUrl, 1000) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.caption is string && data.caption.size() <= 1000 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        isSafeOptionalUrl(data.mediaUrl, 2000) &&
+        data.mediaKind in ['image', 'video'] &&
+        data.duration is string && data.duration.size() <= 20 &&
+        data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400 &&
+        data.isLive is bool &&
+        data.aspectRatio in ['16:9', '9:16'] &&
+        data.views is number && data.views >= 0 &&
+        data.likesCount is number && data.likesCount >= 0 &&
+        data.dislikesCount is number && data.dislikesCount >= 0 &&
+        data.sharesCount is number && data.sharesCount >= 0 &&
+        data.commentsCount is number && data.commentsCount >= 0 &&
+        data.visibility in ['public', 'private'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll([
+          'id', 'videoId', 'authorId', 'authorName', 'authorHandle',
+          'authorInitials', 'authorGradient', 'authorAvatarUrl', 'text', 'likesCount', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'videoId', 'authorId', 'authorName', 'authorHandle',
+          'authorInitials', 'authorGradient', 'authorAvatarUrl', 'text', 'likesCount', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.videoId) &&
+        isValidId(data.authorId) &&
+        data.authorId == request.auth.uid &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.authorHandle is string && data.authorHandle.size() >= 2 && data.authorHandle.size() <= 40 &&
+        data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4 &&
+        data.authorGradient is string && data.authorGradient.size() >= 1 && data.authorGradient.size() <= 200 &&
+        isSafeOptionalUrl(data.authorAvatarUrl, 1000) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+        data.likesCount is number && data.likesCount >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReaction(data) {
+      return data.keys().hasAll(['userId', 'videoId', 'kind', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'videoId', 'kind', 'createdAt']) &&
+        isValidId(data.userId) &&
+        data.userId == request.auth.uid &&
+        isValidId(data.videoId) &&
+        data.kind in ['like', 'dislike'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSubscription(data) {
+      return data.keys().hasAll(['subscriberId', 'creatorId', 'createdAt']) &&
+        data.keys().hasOnly(['subscriberId', 'creatorId', 'createdAt']) &&
+        isValidId(data.subscriberId) &&
+        data.subscriberId == request.auth.uid &&
+        isValidId(data.creatorId) &&
+        data.subscriberId != data.creatorId &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidChat(data) {
+      return data.keys().hasAll([
+          'id', 'participantIds', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'participantIds', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidChatId(data.id) &&
+        data.participantIds is list &&
+        data.participantIds.size() == 2 &&
+        data.participantIds[0] is string && data.participantIds[0].size() <= 128 &&
+        data.participantIds[1] is string && data.participantIds[1].size() <= 128 &&
+        data.participantIds[0] != data.participantIds[1] &&
+        data.lastMessage is string && data.lastMessage.size() <= 1000 &&
+        data.lastSenderId is string && data.lastSenderId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'id', 'chatId', 'senderId', 'text', 'liked', 'seen', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'chatId', 'senderId', 'text', 'liked', 'seen', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidChatId(data.chatId) &&
+        isValidId(data.senderId) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.liked is bool &&
+        data.seen is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isChatParticipant(chatId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/chats/$(chatId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+    }
+
+    // Health check probe (read-only)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // 4. Private User Accounts (PII isolated strictly to owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(resource.data.uid);
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        isValidUserPrivate(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidUserPrivate(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'privateAccount', 'dmPermission', 'theme', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 5. Public Creator Channels (No email/PII)
+    match /channels/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.visibility == 'public';
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        isValidChannel(incoming()) &&
+        incoming().uid == userId &&
+        incoming().verified == false &&
+        incoming().subscribersCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidChannel(incoming()) &&
+        isValidId(userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().verified == existing().verified &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Channel Owner edits profile metadata
+          (isOwner(userId) &&
+            incoming().subscribersCount == existing().subscribersCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'handle', 'initials', 'avatarGradient', 'avatarUrl', 'bio', 'location', 'online', 'updatedAt'
+            ])) ||
+          // Tier 2: Any signed-in user increments/decrements subscriber count by 1
+          (isSignedIn() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['subscribersCount', 'updatedAt']) &&
+            (incoming().subscribersCount == existing().subscribersCount + 1 ||
+             incoming().subscribersCount == existing().subscribersCount - 1))
+        );
+      allow delete: if false;
+    }
+
+    // 6. Global Videos, Shorts & Live Streams Metadata
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId) && (
+        resource.data.visibility == 'public' ||
+        (isSignedIn() && resource.data.creatorId == request.auth.uid)
+      );
+      allow list: if resource.data.visibility == 'public' ||
+        (isSignedIn() && resource.data.creatorId == request.auth.uid);
+      allow create: if isValidId(videoId) && isSignedIn() &&
+        isValidVideo(incoming()) &&
+        incoming().id == videoId &&
+        incoming().creatorId == request.auth.uid &&
+        incoming().views == 1 &&
+        incoming().likesCount == 0 &&
+        incoming().dislikesCount == 0 &&
+        incoming().sharesCount == 0 &&
+        incoming().commentsCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidVideo(incoming()) &&
+        isValidId(videoId) && isSignedIn() &&
+        incoming().id == existing().id &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Owner edits metadata or ends live stream
+          (existing().creatorId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'caption', 'description', 'category', 'visibility', 'isLive',
+              'creatorName', 'creatorHandle', 'creatorInitials', 'creatorGradient', 'creatorAvatarUrl', 'updatedAt'
+            ])) ||
+          // Tier 2a: View increment (+1)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt']) &&
+            incoming().views == existing().views + 1) ||
+          // Tier 2b: Share increment (+1)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) &&
+            incoming().sharesCount == existing().sharesCount + 1) ||
+          // Tier 2c: Reaction counters (+/- 1)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'dislikesCount', 'updatedAt']) &&
+            incoming().likesCount >= existing().likesCount - 1 &&
+            incoming().likesCount <= existing().likesCount + 1 &&
+            incoming().dislikesCount >= existing().dislikesCount - 1 &&
+            incoming().dislikesCount <= existing().dislikesCount + 1) ||
+          // Tier 2d: Comment counter (+/- 1)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+            (incoming().commentsCount == existing().commentsCount + 1 ||
+             incoming().commentsCount == existing().commentsCount - 1))
+        );
+      allow delete: if isValidId(videoId) && isSignedIn() &&
+        existing().creatorId == request.auth.uid;
+
+      // 6a. Comments subcollection
+      match /comments/{commentId} {
+        allow get: if isValidId(videoId) && isValidId(commentId);
+        allow list: if resource.data.videoId == videoId;
+        allow create: if isValidId(videoId) && isValidId(commentId) && isSignedIn() &&
+          isValidComment(incoming()) &&
+          incoming().id == commentId &&
+          incoming().videoId == videoId &&
+          incoming().likesCount == 0 &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/videos/$(videoId));
+        allow update: if isValidId(videoId) && isValidId(commentId) && isSignedIn() &&
+          isValidComment(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().videoId == existing().videoId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) &&
+          (incoming().likesCount == existing().likesCount + 1 ||
+           incoming().likesCount == existing().likesCount - 1);
+        allow delete: if isValidId(videoId) && isValidId(commentId) && isSignedIn() && (
+          existing().authorId == request.auth.uid ||
+          get(/databases/$(database)/documents/videos/$(videoId)).data.creatorId == request.auth.uid
+        );
+      }
+
+      // 6b. Per-user like/dislike reaction subcollection
+      match /likes/{userId} {
+        allow get: if isValidId(videoId) && isValidId(userId) && isOwner(userId);
+        allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(videoId) && isValidId(userId) && isOwner(userId) &&
+          isValidReaction(incoming()) &&
+          incoming().videoId == videoId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/videos/$(videoId));
+        allow update: if isValidId(videoId) && isValidId(userId) && isOwner(userId) &&
+          isValidReaction(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().videoId == existing().videoId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['kind']);
+        allow delete: if isValidId(videoId) && isValidId(userId) && isOwner(userId);
+      }
+    }
+
+    // 7. Subscriptions Edge Collection
+    match /subscriptions/{subId} {
+      allow get: if isValidId(subId) && isSignedIn() && (
+        resource.data.subscriberId == request.auth.uid ||
+        resource.data.creatorId == request.auth.uid
+      );
+      allow list: if isSignedIn() && resource.data.subscriberId == request.auth.uid;
+      allow create: if isValidId(subId) && isSignedIn() &&
+        isValidSubscription(incoming()) &&
+        subId == incoming().subscriberId + '_' + incoming().creatorId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(subId) && isSignedIn() &&
+        existing().subscriberId == request.auth.uid;
+    }
+
+    // 8. Real-Time Direct Message Chats
+    match /chats/{chatId} {
+      allow get: if isValidChatId(chatId) && isSignedIn() &&
+        request.auth.uid in resource.data.participantIds;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+      allow create: if isValidChatId(chatId) && isSignedIn() &&
+        isValidChat(incoming()) &&
+        incoming().id == chatId &&
+        request.auth.uid in incoming().participantIds &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidChatId(chatId) && isSignedIn() &&
+        isValidChat(incoming()) &&
+        request.auth.uid in existing().participantIds &&
+        incoming().id == existing().id &&
+        incoming().participantIds == existing().participantIds &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt']);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidChatId(chatId) && isValidId(messageId) && isChatParticipant(chatId);
+        allow list: if isChatParticipant(chatId) && resource.data.chatId == chatId;
+        allow create: if isValidChatId(chatId) && isValidId(messageId) && isSignedIn() &&
+          isChatParticipant(chatId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().chatId == chatId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if isValidChatId(chatId) && isValidId(messageId) && isSignedIn() &&
+          isChatParticipant(chatId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().chatId == existing().chatId &&
+          incoming().senderId == existing().senderId &&
+          incoming().text == existing().text &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['liked', 'seen']);
+        allow delete: if isValidChatId(chatId) && isValidId(messageId) && isSignedIn() &&
+          isChatParticipant(chatId) &&
+          existing().senderId == request.auth.uid;
+      }
+    }
+  }
+}
