@@ -56,9 +56,15 @@ import {
 } from './types';
 import { formatClockNow, getInitials, makeId } from './utils/format';
 import { bootstrapVynexPWA, useOnlineStatus, usePWAInstall } from './utils/pwa';
+import {
+  clearPersistentSession,
+  loadPersistentSession,
+  savePersistentSession,
+  SESSION_STORAGE_KEY,
+} from './utils/session';
 
 const STORAGE_KEYS = {
-  session: 'veloce_auth_user_v1',
+  session: SESSION_STORAGE_KEY,
   accounts: 'veloce_accounts_v1',
   googleAccounts: 'veloce_google_accounts_v1',
   media: 'vynex_media_yt_v1',
@@ -114,8 +120,13 @@ export default function App() {
   const [savedGoogleAccounts, setSavedGoogleAccounts] = useState<SavedGoogleAccount[]>(() =>
     readStorage(STORAGE_KEYS.googleAccounts, [])
   );
-  const [sessionUser, setSessionUser] = useState<UserProfile | null>(() =>
-    readStorage<UserProfile | null>(STORAGE_KEYS.session, null)
+  const initialSession = useMemo(() => loadPersistentSession(), []);
+  const sessionMetaRef = useRef<{ token?: string; loggedInAt?: number }>({
+    token: initialSession?.token,
+    loggedInAt: initialSession?.loggedInAt,
+  });
+  const [sessionUser, setSessionUser] = useState<UserProfile | null>(
+    () => initialSession?.user || null
   );
   const [items, setItems] = useState<MediaItem[]>(() =>
     readStorage(STORAGE_KEYS.media, SEED_MEDIA)
@@ -301,13 +312,12 @@ export default function App() {
     writeStorage(STORAGE_KEYS.googleAccounts, savedGoogleAccounts);
   }, [savedGoogleAccounts]);
 
+  // Keep session permanently in localStorage (`vynex_current_user`) + 365-day cookie.
+  // Never clear inside a passive effect — clearing ONLY happens on explicit Log Out.
   useEffect(() => {
-    try {
-      if (sessionUser) localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(sessionUser));
-      else localStorage.removeItem(STORAGE_KEYS.session);
-    } catch {
-      // ignore
-    }
+    if (!sessionUser) return;
+    const saved = savePersistentSession(sessionUser, sessionMetaRef.current);
+    sessionMetaRef.current = { token: saved.token, loggedInAt: saved.loggedInAt };
   }, [sessionUser]);
 
   useEffect(() => {
@@ -523,6 +533,8 @@ export default function App() {
         ...prev.filter((a) => a.email.toLowerCase() !== rememberGoogle.email.toLowerCase()),
       ]);
     }
+    const saved = savePersistentSession(profile);
+    sessionMetaRef.current = { token: saved.token, loggedInAt: saved.loggedInAt };
     setSessionUser(profile);
     setActiveTab('home');
     setStudioOpen(false);
@@ -541,6 +553,8 @@ export default function App() {
 
   const handleLogout = () => {
     stopHostCamera();
+    clearPersistentSession();
+    sessionMetaRef.current = {};
     setSessionUser(null);
     setViewingCreatorId(null);
     setShareTarget(null);
@@ -554,6 +568,16 @@ export default function App() {
     setDmOpen(false);
     setUploadOpen(false);
   };
+
+  // Auto-login verification right after the 3.5-second Splash Screen finishes
+  const handleSplashFinish = useCallback(() => {
+    const persisted = loadPersistentSession();
+    if (persisted?.user) {
+      sessionMetaRef.current = { token: persisted.token, loggedInAt: persisted.loggedInAt };
+      setSessionUser((current) => current || persisted.user);
+    }
+    setShowSplash(false);
+  }, []);
 
   // Navigation handlers
   const handleSelectTab = (tab: NavTab) => {
@@ -1267,14 +1291,14 @@ export default function App() {
           takenHandles={takenHandles}
           onAuthenticate={handleAuthenticate}
         />
-        {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+        {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
       </>
     );
   }
 
   return (
     <div className="vynex-shell min-h-screen bg-[#0f0f0f] text-[#f1f1f1] flex flex-col transition-colors duration-200">
-      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+      {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
       <OfflineIndicator isOnline={isOnline} />
 
       <Header

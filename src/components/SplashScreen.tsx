@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { VynexLogo } from './VynexLogo';
 
 interface SplashScreenProps {
@@ -7,6 +7,8 @@ interface SplashScreenProps {
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
   const [fading, setFading] = useState(false);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   useEffect(() => {
     const fadeTimer = window.setTimeout(() => {
@@ -14,14 +16,14 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     }, 3150);
 
     const doneTimer = window.setTimeout(() => {
-      onFinish();
-    }, 3550);
+      onFinishRef.current();
+    }, 3500);
 
     return () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(doneTimer);
     };
-  }, [onFinish]);
+  }, []);
 
   return (
     <div
