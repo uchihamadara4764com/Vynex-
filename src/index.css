@@ -562,3 +562,30 @@ html.light ::-webkit-scrollbar-thumb:hover {
     animation: none !important;
   }
 }
+
+/* Hide injected third-party hosting badges & overlays outside Vynex (#root) */
+#netlify-badge,
+.netlify-badge,
+[id*="netlify" i]:not(#root):not(#root *),
+[class*="netlify" i]:not(#root):not(#root *),
+[data-vynex-hidden-overlay="true"],
+body > a[href*="netlify.com" i],
+body > a[href*="netlify.app" i],
+body > iframe:not([data-vynex-internal="true"]),
+body > div[style*="position: fixed"][style*="bottom"]:not(#root),
+body > div[style*="position:fixed"][style*="bottom"]:not(#root),
+body > a[style*="position: fixed"][style*="bottom"],
+body > a[style*="position:fixed"][style*="bottom"],
+body > span[style*="position: fixed"][style*="bottom"],
+body > span[style*="position:fixed"][style*="bottom"],
+iframe[src*="netlify" i] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  max-width: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+}

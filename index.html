@@ -100,5 +100,112 @@
   <body class="bg-[#0a0a0d] text-[#f3f3f6] antialiased selection:bg-[#ff4747]/30 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var BADGE_TEXT_RE = /powered\s+by\s+netlify|deployed\s+on\s+netlify|hosted\s+on\s+netlify/i;
+        var BADGE_ATTR_RE = /netlify/i;
+
+        function hideOverlay(el) {
+          if (!el || el.nodeType !== 1) return;
+          el.setAttribute('data-vynex-hidden-overlay', 'true');
+          el.style.setProperty('display', 'none', 'important');
+          el.style.setProperty('visibility', 'hidden', 'important');
+          el.style.setProperty('opacity', '0', 'important');
+          el.style.setProperty('pointer-events', 'none', 'important');
+          el.setAttribute('aria-hidden', 'true');
+        }
+
+        function isHostingBadge(el, root) {
+          if (!el || el.nodeType !== 1) return false;
+          if (el === root || (root && root.contains(el))) return false;
+          var tag = (el.tagName || '').toUpperCase();
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'TITLE' || tag === 'NOSCRIPT' || tag === 'HTML' || tag === 'HEAD' || tag === 'BODY') {
+            return false;
+          }
+
+          var meta = [
+            el.id || '',
+            typeof el.className === 'string' ? el.className : '',
+            el.getAttribute('href') || '',
+            el.getAttribute('src') || '',
+            el.getAttribute('title') || '',
+            el.getAttribute('aria-label') || '',
+          ].join(' ');
+          if (BADGE_ATTR_RE.test(meta)) return true;
+
+          if (tag === 'IFRAME' && el.getAttribute('data-vynex-internal') !== 'true') {
+            return true;
+          }
+
+          var text = (el.textContent || '').trim();
+          if (text.length > 0 && text.length < 180 && BADGE_TEXT_RE.test(text)) {
+            return true;
+          }
+
+          try {
+            var style = window.getComputedStyle(el);
+            if (style.position === 'fixed') {
+              var bottomVal = parseFloat(style.bottom);
+              var rightVal = parseFloat(style.right);
+              var nearBottom = !isNaN(bottomVal) && bottomVal <= 120;
+              var nearRight = !isNaN(rightVal) && rightVal <= 120;
+              if (nearBottom && nearRight) {
+                return true;
+              }
+            }
+          } catch (e) {
+            // ignore style lookup errors
+          }
+
+          return false;
+        }
+
+        function sweepOverlays() {
+          var root = document.getElementById('root');
+          if (!document.body) return;
+          var children = document.body.children;
+          for (var i = 0; i < children.length; i++) {
+            var child = children[i];
+            if (child === root) continue;
+            if (isHostingBadge(child, root)) {
+              hideOverlay(child);
+              continue;
+            }
+            if (child.querySelectorAll) {
+              var nested = child.querySelectorAll('iframe, a, div, span, button');
+              for (var j = 0; j < nested.length; j++) {
+                if (isHostingBadge(nested[j], root)) {
+                  hideOverlay(nested[j]);
+                }
+              }
+            }
+          }
+        }
+
+        sweepOverlays();
+        document.addEventListener('DOMContentLoaded', sweepOverlays);
+        window.addEventListener('load', sweepOverlays);
+
+        if (window.MutationObserver && document.documentElement) {
+          var observer = new MutationObserver(function (mutations) {
+            var root = document.getElementById('root');
+            for (var i = 0; i < mutations.length; i++) {
+              var added = mutations[i].addedNodes;
+              for (var j = 0; j < added.length; j++) {
+                var node = added[j];
+                if (!node || node.nodeType !== 1) continue;
+                if (root && (node === root || root.contains(node))) continue;
+                if (isHostingBadge(node, root)) {
+                  hideOverlay(node);
+                } else {
+                  sweepOverlays();
+                }
+              }
+            }
+          });
+          observer.observe(document.documentElement, { childList: true, subtree: true });
+        }
+      })();
+    </script>
   </body>
 </html>
