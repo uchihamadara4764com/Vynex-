@@ -13,6 +13,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
+import { fetchCloudChannelByHandle } from '../lib/cloudStore';
 import { Creator, SavedGoogleAccount, StoredAccount, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { VynexLogo } from './VynexLogo';
@@ -179,8 +180,10 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
     setCameraState('idle');
   }, []);
 
+  const [lookingUp, setLookingUp] = useState(false);
+
   const resolveFriendFromRaw = useCallback(
-    (rawPayload: string, source: 'scan' | 'manual' | 'image') => {
+    async (rawPayload: string, source: 'scan' | 'manual' | 'image'): Promise<boolean> => {
       const normalized = extractHandleFromPayload(rawPayload);
       if (!normalized) {
         setScanError(
@@ -196,9 +199,24 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
         return false;
       }
 
-      // 1. Check seeded Vynex creators
+      setLookingUp(true);
+      try {
+        // 1. Live lookup directly from Firestore `channels` collection
+        const liveCloudCreator = await fetchCloudChannelByHandle(normalized);
+        if (liveCloudCreator) {
+          stopCamera();
+          onFriendFound(liveCloudCreator);
+          return true;
+        }
+      } finally {
+        setLookingUp(false);
+      }
+
+      // 2. Check already-loaded creators (seeded or live channels cache)
       const foundCreator = creators.find(
-        (c) => c.handle.replace(/^@/, '').toLowerCase() === normalized || c.id.toLowerCase() === normalized
+        (c) =>
+          c.handle.replace(/^@/, '').toLowerCase() === normalized ||
+          c.id.toLowerCase() === normalized
       );
       if (foundCreator) {
         stopCamera();
@@ -206,7 +224,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
         return true;
       }
 
-      // 2. Check registered local accounts or saved Gmail accounts
+      // 3. Check local registered/saved accounts
       const localAcc =
         storedAccounts.find((a) => a.handle.replace(/^@/, '').toLowerCase() === normalized) ||
         savedGoogleAccounts.find((a) => a.handle.replace(/^@/, '').toLowerCase() === normalized);
@@ -218,49 +236,19 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
           handle: localAcc.handle.startsWith('@') ? localAcc.handle : `@${localAcc.handle}`,
           initials: localAcc.initials,
           avatarGradient: localAcc.avatarGradient,
-          subscribers: 124,
+          subscribers: 0,
           verified: false,
-          bio: 'Vynex community member connected via QR Code.',
-          online: true,
-          replyPool: [
-            'Hey! Great connecting via QR code!',
-            'Just saw you added me on Vynex — welcome!',
-            'Want to Watch Together sometime?',
-          ],
+          bio: 'Vynex community member.',
+          online: false,
+          replyPool: [],
         };
         stopCamera();
         onFriendFound(dynamicCreator);
         return true;
       }
 
-      // 3. Valid external Vynex QR / username — build instant connectable friend card
-      const prettyName = normalized
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (ch) => ch.toUpperCase());
-      const initials = prettyName
-        .split(/\s+/)
-        .map((p) => p[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase() || 'VX';
-      const fallbackFriend: Creator = {
-        id: `qr_${normalized}`,
-        name: prettyName,
-        handle: `@${normalized}`,
-        initials,
-        avatarGradient: 'linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #f43f5e 100%)',
-        subscribers: 0,
-        verified: false,
-        bio: 'Found via Vynex QR Code scan.',
-        online: true,
-        replyPool: [
-          'Hey! Thanks for scanning my Vynex QR code!',
-          'Awesome connecting with you!',
-        ],
-      };
-      stopCamera();
-      onFriendFound(fallbackFriend);
-      return true;
+      setScanError(`No Vynex user found for "@${normalized}". Make sure they have signed in on Vynex.`);
+      return false;
     },
     [cleanHandle, creators, storedAccounts, savedGoogleAccounts, stopCamera, onFriendFound]
   );
@@ -322,13 +310,13 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
 
           if (decoded?.data) {
             scanHandledRef.current = true;
-            const ok = resolveFriendFromRaw(decoded.data, 'scan');
-            if (!ok) {
-              // Allow another scan attempt after a brief pause
-              window.setTimeout(() => {
-                scanHandledRef.current = false;
-              }, 1500);
-            }
+            void resolveFriendFromRaw(decoded.data, 'scan').then((ok) => {
+              if (!ok) {
+                window.setTimeout(() => {
+                  scanHandledRef.current = false;
+                }, 1500);
+              }
+            });
           }
         }, 200);
       })
@@ -481,7 +469,7 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
           inversionAttempts: 'attemptBoth',
         });
         if (decoded?.data) {
-          resolveFriendFromRaw(decoded.data, 'image');
+          void resolveFriendFromRaw(decoded.data, 'image');
         } else {
           setScanError('No QR code detected in that image. Try a clearer screenshot.');
         }
@@ -495,8 +483,8 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setScanError(null);
-    if (!handleInput.trim()) return;
-    resolveFriendFromRaw(handleInput, 'manual');
+    if (!handleInput.trim() || lookingUp) return;
+    void resolveFriendFromRaw(handleInput, 'manual');
   };
 
   return (
@@ -759,10 +747,10 @@ export const QRConnectModal: React.FC<QRConnectModalProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={!handleInput.trim()}
+                  disabled={!handleInput.trim() || lookingUp}
                   className="h-10 px-4 rounded-full bg-[#ff0033] hover:bg-[#e0002d] disabled:bg-zinc-800 disabled:text-zinc-500 text-xs font-semibold text-white shrink-0 transition-colors"
                 >
-                  Find
+                  {lookingUp ? '...' : 'Find'}
                 </button>
               </form>
 

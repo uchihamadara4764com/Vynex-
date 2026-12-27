@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -251,6 +252,54 @@ export function subscribePublicChannels(
       handleFirestoreError(err, OperationType.LIST, path);
     }
   );
+}
+
+function channelDocToCreator(id: string, data: CloudChannelDoc): Creator {
+  return {
+    id: data.uid || id,
+    name: data.name || 'Creator',
+    handle: data.handle || '@creator',
+    initials: data.initials || 'VX',
+    avatarGradient:
+      data.avatarGradient || 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)',
+    avatarUrl: data.avatarUrl || undefined,
+    subscribers: typeof data.subscribersCount === 'number' ? data.subscribersCount : 0,
+    verified: Boolean(data.verified),
+    bio: data.bio || '',
+    online: Boolean(data.online),
+    replyPool: [],
+  };
+}
+
+export async function fetchCloudChannelByHandle(rawHandle: string): Promise<Creator | null> {
+  const normalized = rawHandle.replace(/^@/, '').trim().toLowerCase();
+  if (!normalized) return null;
+  const path = 'channels';
+  try {
+    const q = query(collection(db, path), where('visibility', '==', 'public'), limit(100));
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      const data = d.data() as CloudChannelDoc;
+      const docHandle = (data.handle || '').replace(/^@/, '').trim().toLowerCase();
+      if (docHandle === normalized || (data.uid || d.id).toLowerCase() === normalized) {
+        return channelDocToCreator(d.id, data);
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCloudChannelByUid(uid: string): Promise<Creator | null> {
+  const safeUid = sanitizeId(uid);
+  try {
+    const snap = await getDoc(doc(db, 'channels', safeUid));
+    if (!snap.exists()) return null;
+    return channelDocToCreator(snap.id, snap.data() as CloudChannelDoc);
+  } catch {
+    return null;
+  }
 }
 
 function docToMediaItem(docId: string, data: Record<string, unknown>, ownUid?: string): MediaItem {

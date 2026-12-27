@@ -60,6 +60,8 @@ import {
   addCloudComment,
   createCloudVideo,
   deleteCloudVideo,
+  fetchCloudChannelByHandle,
+  fetchCloudChannelByUid,
   incrementCloudVideoShare,
   incrementCloudVideoView,
   loadPrivateUserAndChannel,
@@ -260,6 +262,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const replyTimersRef = useRef<number[]>([]);
+  const dmOpenRef = useRef(dmOpen);
+  const activeDmPeerIdRef = useRef(activeDmPeerId);
+  dmOpenRef.current = dmOpen;
+  activeDmPeerIdRef.current = activeDmPeerId;
 
   const { isInstalled, isIOS, triggerInstall } = usePWAInstall();
   const isOnline = useOnlineStatus();
@@ -348,32 +354,71 @@ export default function App() {
     };
   }, [firebaseAuthReady, firebaseUid]);
 
-  // Real-time private videos, subscriptions & chat summaries for the signed-in Firebase user
+  // Real-time private videos, subscriptions & ALL DM chat threads for the signed-in Firebase user
   useEffect(() => {
     if (!firebaseAuthReady || !firebaseUid) return;
     const unsubPriv = subscribeOwnPrivateVideos(firebaseUid, setCloudPrivateVideos);
     const unsubSubs = subscribeSubscriptions(firebaseUid, setCloudSubscribedIds);
     const unsubChats = subscribeUserChats(firebaseUid, (summaries) => {
-      const otherIds = summaries
-        .flatMap((s) => s.participantIds)
-        .filter((id) => id !== firebaseUid);
-      setUnreadCreatorIds((prev) => {
-        const next = new Set(prev);
-        for (const s of summaries) {
-          if (s.lastSenderId && s.lastSenderId !== firebaseUid && !dmOpen) {
-            const other = s.participantIds.find((p) => p !== firebaseUid);
-            if (other) next.add(other);
-          }
+      for (const s of summaries) {
+        const peerUid = s.participantIds.find((p) => p !== firebaseUid);
+        if (!peerUid) continue;
+        // Fetch unknown peer channel profile live from Firestore so it shows up in DM inbox
+        void fetchCloudChannelByUid(peerUid).then((peer) => {
+          if (!peer) return;
+          setCloudChannels((prev) =>
+            prev.some((c) => c.id === peer.id) ? prev : [peer, ...prev]
+          );
+        });
+        // Show latest message preview immediately inside DM inbox even before opening chat
+        if (s.lastMessage) {
+          setCloudDmThreads((prev) => {
+            const existing = prev[peerUid];
+            if (existing && existing.some((m) => !m.id.startsWith('preview_'))) return prev;
+            const nextSenderId = s.lastSenderId === firebaseUid ? 'me' : peerUid;
+            const nextTimestamp = new Date(s.updatedAtMs).toLocaleTimeString([], {
+              hour: 'numeric',
+              minute: '2-digit',
+            });
+            const current = existing?.[0];
+            if (
+              current &&
+              current.text === s.lastMessage &&
+              current.senderId === nextSenderId &&
+              current.timestamp === nextTimestamp
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [peerUid]: [
+                {
+                  id: `preview_${s.id}`,
+                  senderId: nextSenderId,
+                  text: s.lastMessage,
+                  timestamp: nextTimestamp,
+                  seen: s.lastSenderId === firebaseUid,
+                },
+              ],
+            };
+          });
         }
-        return Array.from(next).filter((id) => !otherIds.includes(id) || next.has(id));
-      });
+        // Mark unread when another device sent the latest message
+        if (
+          s.lastSenderId &&
+          s.lastSenderId !== firebaseUid &&
+          (!dmOpenRef.current || activeDmPeerIdRef.current !== peerUid)
+        ) {
+          setUnreadCreatorIds((prev) => (prev.includes(peerUid) ? prev : [...prev, peerUid]));
+        }
+      }
     });
     return () => {
       unsubPriv();
       unsubSubs();
       unsubChats();
     };
-  }, [firebaseAuthReady, firebaseUid, dmOpen]);
+  }, [firebaseAuthReady, firebaseUid]);
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.community, communityPosts);
@@ -563,16 +608,17 @@ export default function App() {
     return unsub;
   }, [watchingVideoId, mergedItems]);
 
-  // Subscribe to real-time DM messages for the currently selected cloud peer
+  // Subscribe to real-time DM messages for the currently selected peer in Firestore
   useEffect(() => {
     if (!dmOpen || !firebaseUid || !activeDmPeerId) return;
-    if (!cloudChannelIdSet.has(activeDmPeerId) || activeDmPeerId === firebaseUid) return;
+    if (activeDmPeerId === firebaseUid) return;
     const chatId = makeChatId(firebaseUid, activeDmPeerId);
     const unsub = subscribeChatMessages(chatId, firebaseUid, (msgs) => {
+      if (msgs.length === 0) return;
       setCloudDmThreads((prev) => ({ ...prev, [activeDmPeerId]: msgs }));
     });
     return unsub;
-  }, [dmOpen, firebaseUid, activeDmPeerId, cloudChannelIdSet]);
+  }, [dmOpen, firebaseUid, activeDmPeerId]);
 
   const mergedThreads = useMemo(
     () => ({ ...threads, ...cloudDmThreads }),
@@ -1098,7 +1144,7 @@ export default function App() {
     setScannedFriend(friend);
   }, []);
 
-  // Support opening a scanned Vynex QR deep link (/?u=@username)
+  // Support opening a scanned Vynex QR deep link (/?u=@username) via live Firestore lookup
   useEffect(() => {
     if (!sessionUser) return;
     const params = new URLSearchParams(window.location.search);
@@ -1106,40 +1152,28 @@ export default function App() {
     if (!targetParam) return;
     if (targetParam === activeProfile.handle.replace(/^@/, '').toLowerCase()) return;
 
-    const matched = allCreators.find(
-      (c) => c.handle.replace(/^@/, '').toLowerCase() === targetParam || c.id.toLowerCase() === targetParam
-    );
-    if (matched) {
-      setScannedFriend(matched);
-    } else {
-      const prettyName = targetParam
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (ch) => ch.toUpperCase());
-      const dynamicFriend: Creator = {
-        id: `qr_${targetParam}`,
-        name: prettyName,
-        handle: `@${targetParam}`,
-        initials: prettyName
-          .split(/\s+/)
-          .map((p) => p[0])
-          .join('')
-          .slice(0, 2)
-          .toUpperCase() || 'VX',
-        avatarGradient: 'linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #f43f5e 100%)',
-        subscribers: 0,
-        verified: false,
-        bio: 'Connected via Vynex QR Code link.',
-        online: true,
-        replyPool: ['Hey! Thanks for opening my Vynex QR link!'],
-      };
-      setQrFriends((prev) =>
-        prev.some((f) => f.id === dynamicFriend.id) ? prev : [dynamicFriend, ...prev]
-      );
-      setScannedFriend(dynamicFriend);
-    }
-    // Clear query param cleanly so refresh doesn't keep reopening it
     const nextUrl = window.location.pathname + window.location.hash;
     window.history.replaceState({}, '', nextUrl);
+
+    void fetchCloudChannelByHandle(targetParam).then((liveCreator) => {
+      if (liveCreator) {
+        setCloudChannels((prev) =>
+          prev.some((c) => c.id === liveCreator.id) ? prev : [liveCreator, ...prev]
+        );
+        setScannedFriend(liveCreator);
+        return;
+      }
+      const matched = allCreators.find(
+        (c) =>
+          c.handle.replace(/^@/, '').toLowerCase() === targetParam ||
+          c.id.toLowerCase() === targetParam
+      );
+      if (matched) {
+        setScannedFriend(matched);
+      } else {
+        showToast(`No Vynex profile found for "@${targetParam}"`);
+      }
+    });
   }, [sessionUser?.id]);
 
   // Open Share Bottom Sheet on Videos, Shorts, and Live Streams
@@ -1179,58 +1213,38 @@ export default function App() {
       isLive: item.isLive,
       posterTheme: item.posterTheme,
     };
-    const outMsg: ChatMessage = {
-      id: makeId('m'),
-      senderId: 'me',
-      text: `Shared ${item.type === 'live' ? 'a live stream' : item.type === 'short' ? 'a Short' : 'a video'}: ${item.title}`,
-      timestamp: formatClockNow(),
-      seen: true,
-      sharedMedia,
-    };
-    setThreads((prev) => ({
-      ...prev,
-      [creatorId]: [...(prev[creatorId] || []), outMsg],
-    }));
-    setItems((prev) =>
-      prev.map((i) => (i.id === item.id ? { ...i, shares: i.shares + 1 } : i))
-    );
-    const recipient = getCreator(creatorId);
-    showToast(`Sent to ${recipient.name}`);
-
-    // Friendly simulated reply inside DM
-    setTypingCreatorId(creatorId);
-    const timer = window.setTimeout(() => {
-      const replyText =
-        item.type === 'live'
-          ? 'Whoa thanks for sending this live — jumping in right now!'
-          : 'Just tapped it, looks awesome! Thanks for sharing 🔥';
-      const inMsg: ChatMessage = {
+    const shareText = `Shared ${item.type === 'live' ? 'a live stream' : item.type === 'short' ? 'a Short' : 'a video'}: ${item.title}`;
+    if (firebaseUid && creatorId !== firebaseUid) {
+      void sendCloudChatMessage(firebaseUid, creatorId, shareText).catch(() => {
+        showToast('Failed to send share message.');
+      });
+    } else {
+      const outMsg: ChatMessage = {
         id: makeId('m'),
-        senderId: creatorId,
-        text: replyText,
+        senderId: 'me',
+        text: shareText,
         timestamp: formatClockNow(),
         seen: true,
+        sharedMedia,
       };
       setThreads((prev) => ({
         ...prev,
-        [creatorId]: [...(prev[creatorId] || []), inMsg],
+        [creatorId]: [...(prev[creatorId] || []), outMsg],
       }));
-      setTypingCreatorId((cur) => (cur === creatorId ? null : cur));
-      if (!dmOpen) {
-        setUnreadCreatorIds((prev) => (prev.includes(creatorId) ? prev : [...prev, creatorId]));
-      }
-      pushNotification({
-        creatorId,
-        kind: 'dm',
-        bucket: 'new',
-        text: `replied to your shared ${item.type}: "${replyText}"`,
-      });
-    }, 2100);
-    replyTimersRef.current.push(timer);
+    }
+    if (item.cloudBacked) {
+      void incrementCloudVideoShare(item.id);
+    } else {
+      setItems((prev) =>
+        prev.map((i) => (i.id === item.id ? { ...i, shares: i.shares + 1 } : i))
+      );
+    }
+    const recipient = getCreator(creatorId);
+    showToast(`Sent to ${recipient.name}`);
   };
 
   const handleOpenSharedMedia = (media: SharedMediaPreview) => {
-    const existing = items.find((i) => i.id === media.itemId);
+    const existing = mergedItems.find((i) => i.id === media.itemId);
     if (!existing) {
       showToast('This video is no longer available');
       return;
@@ -1521,10 +1535,13 @@ export default function App() {
     }
   };
 
-  // Direct Messages: real-time Firestore for cloud users, simulated reply for demo creators
+  // Real-Time Multi-Device Direct Messages via Firestore (NO fake AI auto-replies)
   const handleSendMessage = (creatorId: string, text: string) => {
-    if (firebaseUid && cloudChannelIdSet.has(creatorId) && creatorId !== firebaseUid) {
-      void sendCloudChatMessage(firebaseUid, creatorId, text).catch(() => {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+
+    if (firebaseUid && creatorId !== firebaseUid) {
+      void sendCloudChatMessage(firebaseUid, creatorId, cleanText).catch(() => {
         showToast('Failed to send message. Please check your connection.');
       });
       return;
@@ -1533,7 +1550,7 @@ export default function App() {
     const outMsg: ChatMessage = {
       id: makeId('m'),
       senderId: 'me',
-      text,
+      text: cleanText,
       timestamp: formatClockNow(),
       seen: true,
     };
@@ -1541,46 +1558,13 @@ export default function App() {
       ...prev,
       [creatorId]: [...(prev[creatorId] || []), outMsg],
     }));
-
-    setTypingCreatorId(creatorId);
-    const creator = getCreator(creatorId);
-
-    const timer = window.setTimeout(() => {
-      const pool = creator.replyPool;
-      const replyText =
-        pool.length > 0
-          ? pool[Math.floor(Math.random() * pool.length)]
-          : 'Appreciate you reaching out!';
-      const inMsg: ChatMessage = {
-        id: makeId('m'),
-        senderId: creatorId,
-        text: replyText,
-        timestamp: formatClockNow(),
-        seen: true,
-      };
-      setThreads((prev) => ({
-        ...prev,
-        [creatorId]: [...(prev[creatorId] || []), inMsg],
-      }));
-      setTypingCreatorId((cur) => (cur === creatorId ? null : cur));
-      if (!dmOpen) {
-        setUnreadCreatorIds((prev) => (prev.includes(creatorId) ? prev : [...prev, creatorId]));
-      }
-      pushNotification({
-        creatorId,
-        kind: 'dm',
-        bucket: 'new',
-        text: `sent you a message: "${replyText}"`,
-      });
-    }, 2000);
-
-    replyTimersRef.current.push(timer);
+    showToast('Sign in with Google or Email to send real-time messages across devices.');
   };
 
   const handleToggleMessageLike = (creatorId: string, messageId: string) => {
-    if (firebaseUid && cloudChannelIdSet.has(creatorId)) {
+    if (firebaseUid) {
       const existingMsg = (cloudDmThreads[creatorId] || []).find((m) => m.id === messageId);
-      if (existingMsg) {
+      if (existingMsg && !existingMsg.id.startsWith('preview_')) {
         void toggleCloudMessageLike(
           makeChatId(firebaseUid, creatorId),
           messageId,
