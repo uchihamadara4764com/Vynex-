@@ -1,0 +1,6 @@
+{
+  "name": "Veloce",
+  "description": "A sleek, dark-mode social media app blending long-form video watching, vertical Shorts/Reels, photo posts, direct messaging, and creator profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
